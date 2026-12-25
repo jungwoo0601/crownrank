@@ -972,6 +972,42 @@ select { appearance: none; -webkit-appearance: none; padding-inline-end: 34px; t
   text-align: center;
 }
 .legal-foot { padding: 4px 2px 8px; }
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 0 2px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.legal-links a {
+  color: var(--gold);
+  text-decoration: underline;
+  text-decoration-color: rgba(200, 169, 107, 0.4);
+  text-underline-offset: 3px;
+  padding: 3px 2px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+}
+.legal-links span { color: var(--ink-3); }
+.ed-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.ed-legal-links a {
+  color: var(--gold);
+  text-decoration: underline;
+  text-decoration-color: rgba(200, 169, 107, 0.35);
+  text-underline-offset: 3px;
+}
 
 /* --------------------------------------------------------------------------
    Toast
