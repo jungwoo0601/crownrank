@@ -21,6 +21,7 @@ window.CROWNRANK_CONFIG = {
   supabaseAnonKey: '',         // Supabase anon / public key (service_role 키 금지)
   paddleClientToken: '',       // Paddle client-side token (test_... 또는 live_...)
   paddleEnv: 'sandbox',        // 'sandbox' | 'production'
+  realtime: false,             // (선택) true 면 Supabase Realtime 구독 시도 — 실패해도 5초 폴링이 계속 동작
   paddlePriceMap: {            // Paddle 카탈로그 price id (pri_...)
     '1': '',
     '5': '',

@@ -202,8 +202,55 @@
           .catch(function () { clearSession(); session = null; return anonymousSignIn(); });
       }
       return anonymousSignIn();
-    })().then(function (s) { sessionPromise = null; return s; }, function (e) { sessionPromise = null; throw e; });
+    })().then(function (s) { sessionPromise = null; try { startRealtimeOnce(); } catch (e) { /* ignore */ } return s; }, function (e) { sessionPromise = null; throw e; });
     return sessionPromise;
+  }
+
+  // ---------------------------------------------------------------------------
+  // (선택) Supabase Realtime 구독 — config.realtime === true 일 때만 동작
+  //   · 실패해도 문제없음: 앱의 5초 폴링이 계속 원본 데이터를 가져온다.
+  //   · 이벤트: window 'crownrank:realtime' CustomEvent { detail: { table } }
+  // ---------------------------------------------------------------------------
+  var realtimeStarted = false;
+  function startRealtimeOnce() {
+    if (realtimeStarted || cfg.realtime !== true) return;
+    if (typeof WebSocket !== 'function') return;
+    realtimeStarted = true;
+    try {
+      var host = BASE.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+      var ws = new WebSocket(host + '/realtime/v1/websocket?apikey=' + encodeURIComponent(ANON) + '&vsn=1.0.0');
+      var ref = 0;
+      var tables = ['lounge_messages', 'feed_posts', 'boosts'];
+      var hb = null;
+      ws.onopen = function () {
+        tables.forEach(function (t) {
+          ws.send(JSON.stringify({
+            topic: 'realtime:public:' + t,
+            event: 'phx_join',
+            payload: {
+              config: { postgres_changes: [{ event: '*', schema: 'public', table: t }] },
+              access_token: session ? session.access_token : ''
+            },
+            ref: String(++ref)
+          }));
+        });
+        hb = setInterval(function () {
+          try { ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(++ref) })); } catch (e) { /* ignore */ }
+        }, 25000);
+      };
+      ws.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg && msg.event === 'postgres_changes') {
+          var table = (msg.payload && msg.payload.data && msg.payload.data.table) || '';
+          try {
+            window.dispatchEvent(new CustomEvent('crownrank:realtime', { detail: { table: table, payload: msg.payload } }));
+          } catch (e) { /* ignore */ }
+        }
+      };
+      ws.onerror = function () { /* polling remains source of truth */ };
+      ws.onclose = function () { if (hb) { clearInterval(hb); hb = null; } };
+    } catch (e) { /* ignore */ }
   }
 
   // ---------------------------------------------------------------------------
