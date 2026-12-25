@@ -70,6 +70,9 @@
 
         <!-- ============ TAB 1 · RANKINGS ============ -->
         <section class="panel" id="panel-rankings" data-panel="rankings">
+          <!-- King's Spotlight: the current #1 patron's declaration + SNS handle -->
+          <div class="spotlight" id="spotlight" hidden></div>
+
           <div class="seg" role="tablist" aria-label="Rankings">
             <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-seg="country" data-i18n="rank.segCountry"></button>
             <button class="seg-btn" type="button" role="tab" aria-selected="false" data-seg="individual" data-i18n="rank.segIndividual"></button>
@@ -81,11 +84,70 @@
             </div>
             <p class="panel-sub" id="rankSub"></p>
           </div>
+          <!-- Nation clash: #1 vs #2 live VS bar (country ranking only) -->
+          <div class="vs" id="vsBar" hidden></div>
+          <!-- First-visit free $1 cheer trial -->
+          <div class="trial-bar" id="trialBar" hidden>
+            <button class="trial-btn" id="trialBtn" type="button">
+              <span class="tb-spark" aria-hidden="true">✦</span>
+              <span class="tb-label" data-i18n="rank.trialBtn"></span>
+            </button>
+            <span class="trial-note" data-i18n="rank.trialNote"></span>
+          </div>
           <div id="rankBody" class="board"></div>
           <p class="board-note caps" id="rankNote"></p>
         </section>
 
-        <!-- ============ TAB 2 · VIP LOUNGE ============ -->
+        <!-- ============ TAB 2 · SOCIAL FEED ============ -->
+        <section class="panel" id="panel-feed" data-panel="feed" hidden>
+          <div class="panel-head">
+            <div class="panel-title-row">
+              <h2 class="panel-title" data-i18n="feed.title"></h2>
+              <span class="live-chip caps" data-i18n="rank.live"></span>
+            </div>
+            <p class="panel-sub" data-i18n="feed.subtitle"></p>
+          </div>
+
+          <div class="card feed-compose">
+            <textarea id="feedText" class="feed-input" maxlength="280" rows="2" data-i18n-ph="feed.placeholder" data-i18n-aria="feed.placeholder" aria-label="Post text"></textarea>
+            <div class="fc-row">
+              <label class="fc-photo-btn">
+                <input id="feedPhoto" type="file" accept="image/*" hidden>
+                <svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.6"/><path d="M21 16l-5-4.5L7 19"/></svg>
+                <span data-i18n="feed.addPhoto"></span>
+              </label>
+              <span class="select-wrap fc-gender-wrap">
+                <select id="feedGender" class="fc-gender-select" data-i18n-aria="feed.genderLabel" aria-label="Gender tag">
+                  <option value="" data-i18n="feed.genderNone"></option>
+                  <option value="f" data-i18n="feed.genderF"></option>
+                  <option value="m" data-i18n="feed.genderM"></option>
+                </select>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </span>
+              <button class="btn-gold fc-post" id="feedPostBtn" type="button" data-i18n="feed.post"></button>
+            </div>
+            <div class="fc-preview" id="feedPreview" hidden>
+              <img id="feedImg" alt="">
+              <button class="fc-remove" id="feedPhotoRemove" type="button" data-i18n-aria="feed.photoRemove" aria-label="Remove photo">
+                <svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <p class="fine" data-i18n="feed.photoNote"></p>
+            <p class="form-error" id="feedError" hidden></p>
+          </div>
+
+          <div class="feed-filters" id="feedFilters" role="tablist" aria-label="Feed filters">
+            <button class="feed-chip is-active" type="button" role="tab" aria-selected="true" data-feed-filter="all" data-i18n="feed.filterAll"></button>
+            <button class="feed-chip" type="button" role="tab" aria-selected="false" data-feed-filter="f" data-i18n="feed.genderF"></button>
+            <button class="feed-chip" type="button" role="tab" aria-selected="false" data-feed-filter="m" data-i18n="feed.genderM"></button>
+          </div>
+
+          <p class="fine feed-demo-note" data-i18n="feed.demoNote"></p>
+
+          <div id="feedList" class="feed-list"></div>
+        </section>
+
+        <!-- ============ TAB 3 · VIP LOUNGE ============ -->
         <section class="panel" id="panel-lounge" data-panel="lounge" hidden>
           <div class="panel-head">
             <div class="panel-title-row">
@@ -96,32 +158,61 @@
             <p class="panel-caption caps" data-i18n="lounge.onlineNote"></p>
           </div>
 
-          <div class="notice" id="loungeSpectator" hidden>
-            <div class="notice-title" data-i18n="lounge.spectatorTitle"></div>
-            <p class="notice-body" data-i18n="lounge.spectatorBody"></p>
-          </div>
+          <!-- 2-tier lounge switcher: Global TOP 10 + one room per featured country -->
+          <div class="room-bar" id="roomBar" data-hscroll role="tablist" aria-label="Lounge rooms"></div>
+          <div class="room-status" id="roomStatus"></div>
 
-          <div class="blocked-bar" id="blockedBar" hidden></div>
-
-          <div id="chatList" class="chat-list"></div>
-
-          <div id="loungeLock" class="lockbar" hidden>
-            <div class="lock-meta">
-              <span class="lock-label caps" data-i18n="lounge.cutoffLabel"></span>
-              <span class="lock-val" id="lockCutoff">—</span>
-              <span class="fine" id="lockNote"></span>
+          <div class="room-locked" id="roomLocked" hidden>
+            <div class="rl-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
             </div>
-            <button class="lock-btn" id="lockBtn" type="button">—</button>
+            <div class="rl-title" data-i18n="room.lockedTitle"></div>
+            <p class="rl-progress" id="rlProgress"></p>
+            <div class="rl-track" aria-hidden="true"><span class="rl-fill" id="rlFill"></span></div>
+            <p class="fine rl-body" id="rlBody"></p>
+            <button class="btn-gold btn-block" id="rlInvite" type="button" data-i18n="room.inviteBtn"></button>
+            <button class="btn-ghost btn-block" id="rlJoin" type="button"></button>
           </div>
 
-          <form id="chatForm" class="composer" hidden novalidate>
-            <input id="chatInput" type="text" maxlength="280" autocomplete="off" data-i18n-ph="lounge.placeholder" aria-label="Message">
-            <button class="send-btn" id="chatSend" type="submit" data-i18n-aria="lounge.send" aria-label="Send">
-              <svg class="ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>
-              </svg>
-            </button>
-          </form>
+          <div id="loungeBody" class="lounge-body">
+            <div class="notice" id="loungeSpectator" hidden>
+              <div class="notice-title" data-i18n="lounge.spectatorTitle"></div>
+              <p class="notice-body" data-i18n="lounge.spectatorBody"></p>
+            </div>
+
+            <div class="blocked-bar" id="blockedBar" hidden></div>
+
+            <div id="chatList" class="chat-list"></div>
+
+            <div id="loungeLock" class="lockbar" hidden>
+              <div class="lock-meta">
+                <span class="lock-label caps" data-i18n="lounge.cutoffLabel"></span>
+                <span class="lock-val" id="lockCutoff">—</span>
+                <span class="fine" id="lockNote"></span>
+              </div>
+              <button class="lock-btn" id="lockBtn" type="button">—</button>
+            </div>
+
+            <div class="golden-row" id="goldenRow" hidden>
+              <button class="golden-toggle" id="goldenToggle" type="button" role="switch" aria-checked="false">
+                <span class="gt-spark" aria-hidden="true">✦</span>
+                <span class="gt-label" data-i18n="lounge.goldenToggle"></span>
+                <span class="gt-price" data-i18n="lounge.goldenPrice"></span>
+                <span class="gt-demo caps" data-i18n="lounge.goldenDemo"></span>
+                <span class="gt-switch" aria-hidden="true"></span>
+              </button>
+              <p class="fine gt-hint" data-i18n="lounge.goldenHint"></p>
+            </div>
+
+            <form id="chatForm" class="composer" hidden novalidate>
+              <input id="chatInput" type="text" maxlength="280" autocomplete="off" data-i18n-ph="lounge.placeholder" aria-label="Message">
+              <button class="send-btn" id="chatSend" type="submit" data-i18n-aria="lounge.send" aria-label="Send">
+                <svg class="ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>
+                </svg>
+              </button>
+            </form>
+          </div>
         </section>
 
         <!-- ============ TAB 3 · HALL OF FAME ============ -->
@@ -134,10 +225,6 @@
             <p class="panel-sub" data-i18n="hall.subtitle"></p>
           </div>
           <div id="hallList" class="hall-list"></div>
-          <div class="hall-demo">
-            <button class="btn-ghost" id="resetBtn" type="button" data-i18n="hall.resetBtn"></button>
-            <p class="fine" data-i18n="hall.resetNote"></p>
-          </div>
         </section>
 
         <!-- ============ TAB 4 · PASS & INFO ============ -->
@@ -150,6 +237,11 @@
           <div class="demo-banner">
             <span class="demo-banner-title caps" data-i18n="pass.demoTitle"></span>
             <p data-i18n="pass.demoBody"></p>
+          </div>
+
+          <div class="card prod-card">
+            <div class="card-title caps" data-i18n="pass.prodTitle"></div>
+            <p class="card-sub" data-i18n="pass.prodNote"></p>
           </div>
 
           <div class="card profile-card">
@@ -208,6 +300,10 @@
             <p class="fine" data-i18n="pass.privacyNote"></p>
           </div>
 
+          <div class="admin-entry">
+            <button class="admin-link" id="adminLink" type="button" data-i18n="pass.adminLink"></button>
+          </div>
+
           <p class="legal-foot fine" data-i18n="pass.legalShort"></p>
         </section>
 
@@ -228,6 +324,12 @@
             <path d="M6 20v-8"/><path d="M12 20V5"/><path d="M18 20v-5"/><path d="M4 20h16"/>
           </svg>
           <span class="tab-label" data-i18n="nav.rankings"></span>
+        </button>
+        <button class="tab" type="button" role="tab" aria-selected="false" data-tab="feed">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.2" cy="9.4" r="1.4"/><path d="M21 15.5l-4.6-4.2L7 19"/>
+          </svg>
+          <span class="tab-label" data-i18n="nav.feed"></span>
         </button>
         <button class="tab" type="button" role="tab" aria-selected="false" data-tab="lounge">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -267,6 +369,7 @@
         <svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
+    <div class="boost-target" id="boostTarget" hidden></div>
     <form id="boostForm" novalidate>
       <div class="field-row">
         <label class="field">
@@ -285,9 +388,15 @@
         <span class="field-label caps" data-i18n="boost.motto"></span>
         <input id="bMotto" type="text" maxlength="60" autocomplete="off" data-i18n-ph="boost.mottoPh">
       </label>
+      <label class="field">
+        <span class="field-label caps" data-i18n="boost.handle"></span>
+        <input id="bHandle" type="text" maxlength="31" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-ph="boost.handlePh">
+      </label>
       <div class="field">
         <span class="field-label caps" data-i18n="boost.amount"></span>
         <div class="tiers" id="tiers">
+          <button class="tier tier-micro" type="button" data-amount="1" data-i18n="boost.tierMicro1"></button>
+          <button class="tier tier-micro" type="button" data-amount="5" data-i18n="boost.tierMicro2"></button>
           <button class="tier" type="button" data-amount="10" data-i18n="boost.tier1"></button>
           <button class="tier" type="button" data-amount="50" data-i18n="boost.tier2"></button>
           <button class="tier" type="button" data-amount="100" data-i18n="boost.tier3"></button>
@@ -297,7 +406,7 @@
         </div>
         <div class="custom-row">
           <span class="custom-label" data-i18n="boost.customLabel"></span>
-          <input id="bCustom" type="number" inputmode="numeric" min="10" max="100000" step="1" placeholder="10 – 100,000" data-i18n-ph="boost.customPh">
+          <input id="bCustom" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="1 – 100,000" data-i18n-ph="boost.customPh">
         </div>
       </div>
 
@@ -317,6 +426,7 @@
         </div>
         <p class="pv-note pv-note-gold" id="pvVip"></p>
         <p class="pv-note" id="pvOvertake"></p>
+        <p class="pv-note" id="pvRoom"></p>
       </div>
 
       <p class="form-error" id="boostError" hidden></p>
@@ -386,6 +496,52 @@
   </div>
 </div>
 
+<!-- ================= ADMIN PIN SHEET (DEMO) ================= -->
+<div class="sheet" id="sheetAdminPin" hidden>
+  <div class="sheet-backdrop" data-close="sheetAdminPin"></div>
+  <div class="sheet-panel sheet-panel-narrow" role="dialog" aria-modal="true" aria-labelledby="adminPinTitle">
+    <div class="sheet-grab"></div>
+    <div class="sheet-head">
+      <div>
+        <h3 class="sheet-title" id="adminPinTitle" data-i18n="admin.title"></h3>
+        <p class="sheet-sub" data-i18n="admin.pinSub"></p>
+      </div>
+      <button class="x-btn" type="button" data-close="sheetAdminPin" data-i18n-aria="common.close" aria-label="Close">
+        <svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form id="adminPinForm" novalidate>
+      <label class="field">
+        <span class="field-label caps" data-i18n="admin.pinLabel"></span>
+        <input id="adminPinInput" type="text" inputmode="numeric" maxlength="8" autocomplete="off" data-i18n-ph="admin.pinPh" data-i18n-aria="admin.pinLabel" aria-label="Operator PIN">
+      </label>
+      <p class="pin-hint mono" data-i18n="admin.pinHint"></p>
+      <p class="form-error" id="adminPinError" hidden></p>
+      <button class="btn-gold btn-block" id="adminPinSubmit" type="submit" data-i18n="admin.unlock"></button>
+    </form>
+  </div>
+</div>
+
+<!-- ================= ADMIN CONSOLE SHEET (DEMO) ================= -->
+<div class="sheet" id="sheetAdmin" hidden>
+  <div class="sheet-backdrop" data-close="sheetAdmin"></div>
+  <div class="sheet-panel sheet-panel-admin" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
+    <div class="sheet-grab"></div>
+    <div class="sheet-head">
+      <div>
+        <h3 class="sheet-title" id="adminTitle" data-i18n="admin.title"></h3>
+        <p class="sheet-sub" data-i18n="admin.subtitle"></p>
+      </div>
+      <button class="x-btn" type="button" data-close="sheetAdmin" data-i18n-aria="common.close" aria-label="Close">
+        <svg class="ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="adminBody" class="admin-body"></div>
+  </div>
+</div>
+
+<div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
+<div class="celebrate" id="celebrate" role="status" aria-live="polite" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="./i18n.js"></script>

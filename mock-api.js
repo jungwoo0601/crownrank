@@ -3,22 +3,36 @@
    Standalone, backend-free Pickle Mini-App API layer.
 
    Faithfully replicates the HTTP API of apex10-global/server.py in the browser
-   and intercepts window.fetch for same-origin /api/* calls, so app.js runs
-   unchanged against:
+   and intercepts window.fetch for same-origin /api/* calls, plus the v2
+   CROWNRANK extensions (2-tier lounge rooms, $1/$5 micro tiers, golden
+   messages and the demo operator console):
 
      GET  /api/state?client_id=       POST /api/boost
-     GET  /api/chat?client_id=        POST /api/boost/preview
-     GET  /api/health                 POST /api/chat
+     GET  /api/chat?client_id=&room=  POST /api/boost/preview
+     GET  /api/health                 POST /api/chat          (room, golden)
+     GET  /api/feed?client_id=        POST /api/trial         (free $1 cheer, once)
                                       POST /api/report
                                       POST /api/block
                                       POST /api/unblock
-                                      POST /api/season/reset
+                                      POST /api/season/reset  (admin PIN)
                                       POST /api/waitlist
+                                      POST /api/feed          (create post)
+                                      POST /api/feed/like     (toggle heart)
+                                      POST /api/feed/delete   (own post)
+                                      POST /api/feed/report
+                                      POST /api/admin/stats   (admin PIN)
+                                      POST /api/admin/report  (admin PIN)
+                                      POST /api/admin/user    (admin PIN)
+
+   Rooms: `global` (global TOP 10) and one room per featured country
+   (ROOM_COUNTRIES). A country room opens once OPEN_THRESHOLD (10) patrons
+   from that country are in this week's roster.
 
    Persistence (localStorage, ONE key per domain):
-     apex10_state_v1      season snapshot + mutations (boost / chat / reset)
+     apex10_state_v2      season snapshot + mutations (boost / chat / reset)
      apex10_waitlist_v1   early-access waitlist entries
-     apex10_reports_v1    moderation reports
+     apex10_reports_v2    moderation reports
+     apex10_feed_v2       social feed posts (text + local photos as data URLs)
      apex10_blocked_v1    blocked nicknames per client id
      apex10_lang_v1       chosen language            (written by app.js on tap)
      apex10_client_id_v1  anonymous device client id (written once by app.js)
@@ -37,19 +51,31 @@
   var COUNTRY_NAMES_EN = window.APEX10_COUNTRY_NAMES_EN || {};
   if (!SEED) return;
 
-  // ---- constants (mirrors server.py) --------------------------------------
-  var MIN_AMOUNT = 10; // mirrors apex10-global/server.py (minimum boost $10)
+  // ---- constants (mirrors server.py + v2 additions) -----------------------
+  var MIN_AMOUNT = 1; // v2: micro cheer tiers ($1 / $5) lower the entry barrier
   var MAX_AMOUNT = 100000;
   var VIP_SIZE = 10;
+  var OPEN_THRESHOLD = 10; // a country room opens at 10 participants
+  var TRIAL_AMOUNT = 1;    // free $1 cheer trial (once per new visitor, excluded from GMV)
+  var GOLDEN_PRICE = 5;    // golden message highlight add-on (demo $5)
+  var FEE_RATE = 0.05;     // estimated payment processing fee for the admin KPI
+  var ADMIN_PIN = '1234';  // DEMO operator PIN — production uses server-side auth (RLS)
   var NICKNAME_MIN = 2, NICKNAME_MAX = 20;
   var MOTTO_MAX = 60;
   var CHAT_MAX = 280;
   var NOTE_MAX = 200;
 
+  // Featured country rooms, in the order shown in the lounge room bar.
+  var ROOM_COUNTRIES = ['KR', 'JP', 'US', 'AE', 'CH', 'GB', 'FR', 'SG', 'DE', 'CA'];
+
+  var FEED_TEXT_MAX = 280;
+  var FEED_IMAGE_MAX = 800000; // data-URL characters (client resizes to ≤ 720px JPEG)
+
   var KEYS = {
-    state: 'apex10_state_v1',
+    state: 'apex10_state_v2',
     waitlist: 'apex10_waitlist_v1',
-    reports: 'apex10_reports_v1',
+    reports: 'apex10_reports_v2',
+    feed: 'apex10_feed_v2',
     blocked: 'apex10_blocked_v1',
     lang: 'apex10_lang_v1',
     clientId: 'apex10_client_id_v1'
@@ -66,7 +92,20 @@
     'MayfairClub', 'SentosaVault', 'BaselPrivate', 'TribecaBaron', 'MunichMark',
     'CalgaryCrown', 'SaintHonore', 'HaeundaeTide', 'UmedaZenith', 'SavileRowKo',
     'MarinaBayOr', 'WhistlerPine', 'StuttgartHaus', 'LuganoLock', 'CannesSol',
-    'RiyadhPearl'
+    'RiyadhPearl',
+    // v2 — room participants (indices 31..83), rotated with the same shift
+    'HanRiverGold', 'TokyoStandard', 'ManhattanOne', 'EmiratesPearl', 'AlpsVault',
+    'ThamesCrown', 'SeineNoir', 'RheinMark', 'StraitsGold', 'MapleCrown',
+    'GangnamHeir', 'ShinjukuGold', 'VegasCrown', 'DubaiDuke', 'LucerneLock',
+    'SohoHeir', 'LyonOr', 'MunichVault', 'OrchardCrown', 'OttawaGold',
+    'HongdaeIcon', 'GinzaNoble', 'MalibuGold', 'AbuVault', 'ZurichNoble',
+    'ChelseaHeir', 'NiceOr', 'HamburgGold', 'SentosaHeir', 'QuebecOr',
+    'SeoulMerit', 'SakuraHeir', 'AustinGold', 'SharjahHeir', 'GenevaNoble',
+    'OxfordCrown', 'CannesMuse', 'CologneGold', 'RafflesHeir', 'BanffOr',
+    'MyeongdongGold', 'HokkaidoGold', 'ChicagoHeir', 'FalconHeir', 'BernCrown',
+    'EdinburghOr', 'BordeauxOr', 'DresdenGold', 'MarinaHeir', 'MontrealGold',
+    'JejuHeir', 'NagoyaGold', 'SeattleHeir', 'DesertHeir', 'LucerneOr',
+    'BondCrown', 'MarseilleOr', 'MunichHeir', 'ChangiHeir', 'HalifaxGold'
   ];
 
   var SEED_CHAT_LINES = [
@@ -81,6 +120,33 @@
     ['MerlionPrime', 'Singapore checking in. The cutoff is moving fast this week.'],
     ['RheinGold', 'Holding the #10 seat by discipline alone. Come and take it.']
   ];
+
+  // Country-room chats. Seeded with the base roster; after a weekly rotation
+  // the lines are reassigned to that country's ranked patrons.
+  var COUNTRY_CHAT_LINES = {
+    KR: [
+      '이번 주 서울 진짜 치열하네요. 좋은 구도입니다.',
+      '10위 컷이 무섭게 올라오고 있어요. 다들 체력 괜찮으신가요?',
+      '오늘 밤이면 판이 뒤집힙니다. 다들 자리 지키세요 👑',
+      '조용히 관전하다가 하나 질렀습니다. 순위가 바뀌네요.',
+      '부산에서 응원 중입니다. 이번 주도 1위 유지 가자!',
+      '이 분위기 오랜만이에요. 다음 주도 이대로 갑시다.'
+    ],
+    US: [
+      'New York checking in — the US room is finally open.',
+      'Ten of us in here now. Let\'s keep the crown within reach.',
+      'Quietly adding to my position. Watch the cutoff move.',
+      'West Coast here. The week is long, plenty of time.',
+      'Who is holding the #10 seat tonight? Come defend it.'
+    ],
+    JP: [
+      '東京から参加しています。今週も接戦ですね。',
+      'やっと10人そろいました。ここからが本番です。',
+      '静かに順位を上げています。夜が勝負です。',
+      '10位ライン、まだまだ動きそうです。',
+      '来週もこの部屋で会いましょう。'
+    ]
+  };
 
   // ---- moderation lists (mirrors server.py) -------------------------------
   var PROFANITY_ASCII = [
@@ -105,6 +171,8 @@
   var CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   var HANDLE_RE = /^@[A-Za-z0-9_.]{2,30}$/;
+  var HANDLE_INPUT_RE = /^@?[A-Za-z0-9_.]{2,30}$/;
+  var HANDLE_MAX = 31;
 
   // ---- errors --------------------------------------------------------------
   function ApiError(status, code, message, extra) {
@@ -176,7 +244,8 @@
   var store = (function () {
     var savedState = readJSON(KEYS.state);
     var st = (savedState && typeof savedState === 'object' && Array.isArray(savedState.individuals) &&
-      Array.isArray(savedState.hall_of_fame) && Array.isArray(savedState.chat)) ? savedState : clone(SEED);
+      Array.isArray(savedState.hall_of_fame) && Array.isArray(savedState.chat) &&
+      savedState.room_chat && typeof savedState.room_chat === 'object') ? savedState : clone(SEED);
     var savedReports = readJSON(KEYS.reports);
     var savedBlocks = readJSON(KEYS.blocked);
     var savedWaitlist = readJSON(KEYS.waitlist);
@@ -184,27 +253,34 @@
     if (!savedBlocks || typeof savedBlocks !== 'object' || Array.isArray(savedBlocks)) {
       savedBlocks = (st.blocks && typeof st.blocks === 'object') ? st.blocks : {};
     }
-    if (!Array.isArray(savedWaitlist)) savedWaitlist = [];
+    if (!Array.isArray(savedWaitlist)) savedWaitlist = Array.isArray(st.waitlist) ? st.waitlist.slice() : [];
+    var savedFeed = readJSON(KEYS.feed);
+    if (!Array.isArray(savedFeed)) savedFeed = Array.isArray(st.feed) ? st.feed.slice() : [];
+    if (!Array.isArray(st.banned)) st.banned = [];
+    if (!st.room_chat || typeof st.room_chat !== 'object') st.room_chat = {};
+    if (!Number(st.visitors)) st.visitors = 1284;
     st.reports = savedReports;
     st.blocks = savedBlocks;
-    if (!st.seq || typeof st.seq !== 'object') st.seq = { individual: 9000, message: 9000, report: 1 };
+    if (!st.seq || typeof st.seq !== 'object') st.seq = { individual: 9000, message: 9000, report: 1, feed: 9000 };
     if (st.seq.individual == null) st.seq.individual = 9000;
     if (st.seq.message == null) st.seq.message = 9000;
     if (st.seq.report == null) st.seq.report = 1;
-    return { state: st, reports: savedReports, blocks: savedBlocks, waitlist: savedWaitlist };
+    if (st.seq.feed == null) st.seq.feed = 9000;
+    return { state: st, reports: savedReports, blocks: savedBlocks, waitlist: savedWaitlist, feed: savedFeed };
   })();
 
   function saveState() {
     var st = store.state;
     var core = {};
     Object.keys(st).forEach(function (k) {
-      if (k !== 'reports' && k !== 'blocks') core[k] = st[k];
+      if (k !== 'reports' && k !== 'blocks' && k !== 'waitlist' && k !== 'feed') core[k] = st[k];
     });
     writeJSON(KEYS.state, core);
   }
   function saveReports() { writeJSON(KEYS.reports, store.reports); }
   function saveBlocks() { writeJSON(KEYS.blocked, store.blocks); }
   function saveWaitlist() { writeJSON(KEYS.waitlist, store.waitlist); }
+  function saveFeed() { writeJSON(KEYS.feed, store.feed); }
 
   // ---- text cleaning / validation (mirrors server.py) ---------------------
   function filterProfanity(text) {
@@ -248,6 +324,20 @@
 
   function validateMotto(value) {
     return filterProfanity(cleanSingleLine(value, MOTTO_MAX, 'motto', 0)).text;
+  }
+
+  // Optional social handle shown on the King's Spotlight banner (#1 patron).
+  function validateHandle(value) {
+    if (value == null) return null;
+    if (typeof value !== 'string') fail(400, 'invalid_handle', 'handle must be a string');
+    var text = value.replace(CONTROL_RE, ' ').replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+    if (text.length > HANDLE_MAX || !HANDLE_INPUT_RE.test(text)) {
+      fail(400, 'invalid_handle', 'handle must be an @handle of up to 30 letters, numbers, _ or .');
+    }
+    if (text.charAt(0) !== '@') text = '@' + text;
+    if (filterProfanity(text).hits) fail(400, 'invalid_handle', 'handle contains blocked words');
+    return text;
   }
 
   function validateCountry(value) {
@@ -333,6 +423,105 @@
     return Math.max(MIN_AMOUNT, Number(cutoff) + 10);
   }
 
+  // ---- rooms (global TOP 10 + country rooms) -------------------------------
+  function roomCountryRanked(st, code) {
+    return sortIndividuals(st.individuals.filter(function (r) { return r.country === code; }));
+  }
+
+  function normalizeRoom(roomRaw) {
+    if (roomRaw == null || roomRaw === '') return 'global';
+    var s = String(roomRaw).trim();
+    if (s.toLowerCase() === 'global') return 'global';
+    s = s.toUpperCase();
+    if (ROOM_COUNTRIES.indexOf(s) >= 0 || COUNTRY_CODES[s]) return s;
+    fail(404, 'room_not_found', 'unknown lounge room');
+    return 'global';
+  }
+
+  function roomInfo(st, roomId) {
+    if (roomId === 'global') {
+      var ranked = sortIndividuals(st.individuals);
+      var gCut = vipCutoffFromRanked(ranked);
+      return {
+        id: 'global', code: null, participants: ranked.length, threshold: OPEN_THRESHOLD,
+        is_open: true, cutoff: gCut, entry_amount: entryAmountFromCutoff(gCut)
+      };
+    }
+    var rows = roomCountryRanked(st, roomId);
+    var cCut = vipCutoffFromRanked(rows);
+    var open = rows.length >= OPEN_THRESHOLD;
+    return {
+      id: roomId, code: roomId, participants: rows.length, threshold: OPEN_THRESHOLD,
+      is_open: open, cutoff: cCut, entry_amount: entryAmountFromCutoff(cCut)
+    };
+  }
+
+  function roomSummaries(st, v) {
+    var ids = ['global'].concat(ROOM_COUNTRIES.slice());
+    if (v && v.country && ids.indexOf(v.country) < 0) ids.push(v.country);
+    return ids.map(function (id) {
+      var r = roomInfo(st, id);
+      var vr = null;
+      if (id === 'global') vr = v ? v.rank : null;
+      else if (v && v.country === id) vr = v.country_rank;
+      r.is_you = !!(v && v.country && v.country === r.code);
+      r.viewer_rank = vr || null;
+      r.can_post = !!(r.is_open && vr && vr <= VIP_SIZE);
+      return r;
+    });
+  }
+
+  function bannedSet(st) {
+    var out = {};
+    (st.banned || []).forEach(function (n) { out[String(n).toLowerCase()] = true; });
+    return out;
+  }
+  function isBanned(st, nickname) {
+    var n = String(nickname || '').toLowerCase();
+    if (!n) return false;
+    var arr = st.banned || [];
+    for (var i = 0; i < arr.length; i++) if (String(arr[i]).toLowerCase() === n) return true;
+    return false;
+  }
+
+  function findMessage(st, messageId) {
+    var i;
+    var chat = st.chat || [];
+    for (i = 0; i < chat.length; i++) if (chat[i].id === messageId) return { room: 'global', msg: chat[i] };
+    var keys = Object.keys(st.room_chat || {});
+    for (var k = 0; k < keys.length; k++) {
+      var arr = st.room_chat[keys[k]] || [];
+      for (i = 0; i < arr.length; i++) if (arr[i].id === messageId) return { room: keys[k], msg: arr[i] };
+    }
+    return null;
+  }
+
+  function deleteMessage(st, messageId) {
+    var hit = findMessage(st, messageId);
+    if (hit) {
+      if (hit.room === 'global') {
+        st.chat = (st.chat || []).filter(function (m) { return m.id !== messageId; });
+      } else {
+        st.room_chat[hit.room] = (st.room_chat[hit.room] || []).filter(function (m) { return m.id !== messageId; });
+      }
+      return true;
+    }
+    // Feed post reported from the social feed → admin delete removes the post.
+    var before = store.feed.length;
+    store.feed = store.feed.filter(function (p) { return p.id !== messageId; });
+    if (store.feed.length !== before) { saveFeed(); return true; }
+    return false;
+  }
+
+  function goldenCount(st) {
+    var n = 0;
+    (st.chat || []).forEach(function (m) { if (m.golden) n += 1; });
+    Object.keys(st.room_chat || {}).forEach(function (k) {
+      (st.room_chat[k] || []).forEach(function (m) { if (m.golden) n += 1; });
+    });
+    return n;
+  }
+
   // ---- seeding & rotation --------------------------------------------------
   // SEED.individuals is the canonical SEED_ROSTER (season 12, factor 1.0) in order.
   var BASE_ROSTER = SEED.individuals;
@@ -383,6 +572,34 @@
     return out;
   }
 
+  // Country-room chats for the newly opened season: only open rooms carry chat.
+  function buildRoomChat(st, now) {
+    var out = {};
+    var base = toDate(now).getTime();
+    ROOM_COUNTRIES.forEach(function (cc) {
+      var lines = COUNTRY_CHAT_LINES[cc];
+      if (!lines) { out[cc] = []; return; }
+      var ranked = roomCountryRanked(st, cc);
+      if (ranked.length < OPEN_THRESHOLD) { out[cc] = []; return; }
+      var n = Math.min(lines.length, ranked.length);
+      var arr = [];
+      for (var j = 0; j < n; j++) {
+        var rec = ranked[j];
+        arr.push({
+          id: 'm' + pad2(st.season) + cc + pad3(j + 1),
+          nickname: rec.nickname,
+          country: cc,
+          rank: j + 1,
+          text: lines[j],
+          ts: iso(new Date(base - (n - j) * 47 * 60000)),
+          seed: true
+        });
+      }
+      out[cc] = arr;
+    });
+    return out;
+  }
+
   // ---- weekly lifecycle ----------------------------------------------------
   function archiveRecord(now) {
     var st = store.state;
@@ -406,6 +623,34 @@
     };
   }
 
+  function buildSeedFeed(st, now) {
+    // Demo feed samples carry `demo: true` and are refreshed with the season roster
+    // (nicknames rotate, so the live rank badges stay meaningful).
+    var ranked = sortIndividuals(st.individuals);
+    var lines = SEED_FEED_LINES;
+    var base = toDate(now).getTime();
+    var out = [];
+    for (var j = 0; j < lines.length; j++) {
+      var rec = ranked[j % ranked.length];
+      out.push({
+        id: 'f' + pad2(st.season) + pad3(j + 1), nickname: rec.nickname, country: rec.country,
+        gender: lines[j][1], text: lines[j][2], image: null,
+        ts: iso(new Date(base - (lines.length - j) * 53 * 60000)),
+        seed: true, demo: true, likes: [], likes_base: lines[j][3]
+      });
+    }
+    return out;
+  }
+
+  var SEED_FEED_LINES = [
+    ['m', '이번 주도 서울이 1위입니다. 전 세계 TOP 10 라운지에서 뵙시다 👑', 24],
+    ['m', '今週の順位、みんなは何位を狙ってる？ 東京はまだ伸びます。', 18],
+    ['f', 'New York checking in from the feed. Ten of us are in the lounge — come say hi.', 31],
+    ['f', '부산 바다 보면서 순위 새로고침 중 🌊 오늘 밤에 뒤집습니다.', 9],
+    ['f', "Paris is ready for the weekend. Who's overtaking me tonight?", 12],
+    ['m', 'London calling — a little friendly rivalry never hurt anyone.', 7]
+  ];
+
   function archiveAndRotate(now) {
     var st = store.state;
     var record = archiveRecord(now);
@@ -415,6 +660,11 @@
     st.reset_at = iso(nextMondayUtc(now));
     st.individuals = buildRoster(st.season, now);
     st.chat = buildSeedChat(st, now);
+    st.room_chat = buildRoomChat(st, now);
+    // Refresh the demo feed samples in memory; persisted on the next user action.
+    if (Array.isArray(store.feed)) {
+      store.feed = store.feed.filter(function (p) { return !p.demo; }).concat(buildSeedFeed(st, now));
+    }
     return record;
   }
 
@@ -446,18 +696,26 @@
     }
     var mode = 'spectator';
     var isVip = false;
+    var countryRank = null;
     if (own) {
       isVip = ownRank <= VIP_SIZE;
       mode = isVip ? 'vip' : 'participant';
+      var cRows = roomCountryRanked(st, own.country);
+      for (var k = 0; k < cRows.length; k++) {
+        if (cRows[k].owner_client_id === cid) { countryRank = k + 1; break; }
+      }
     }
     return {
       mode: mode,
       rank: ownRank,
+      country_rank: countryRank,
       is_vip: isVip,
       nickname: own ? own.nickname : null,
       country: own ? own.country : null,
       amount: own ? Number(own.amount) : 0,
       motto: own ? (own.motto || '') : '',
+      handle: own ? (own.handle || '') : '',
+      trial: !!(own && Number(own.trial_amount) > 0),
       cutoff: cutoff,
       entry_amount: entryAmountFromCutoff(cutoff),
       blocked: cid ? (st.blocks[cid] || []).slice() : []
@@ -475,6 +733,9 @@
     var board = countryBoard(st.individuals);
     var v = viewerOf(st, cid);
     var ownCountry = v.country;
+    var prevHall = (st.hall_of_fame || [])[0] || null;
+    var prevChampCode = prevHall && prevHall.champion ? prevHall.champion.code : null;
+    var prevChampNick = prevHall && prevHall.top10 && prevHall.top10[0] ? prevHall.top10[0].nickname : null;
 
     var indivEntries = ranked.map(function (r, i) {
       return {
@@ -484,8 +745,11 @@
         country: r.country,
         amount: Number(r.amount),
         motto: r.motto || '',
+        handle: r.handle || '',
+        trial_amount: Number(r.trial_amount) || 0,
         vip: i < VIP_SIZE,
-        is_you: !!(cid && r.owner_client_id === cid)
+        is_you: !!(cid && r.owner_client_id === cid),
+        streak: !!(i === 0 && prevChampNick && r.nickname === prevChampNick)
       };
     });
     var top = indivEntries.slice(0, 15);
@@ -502,7 +766,8 @@
         amount: Number(c.amount),
         patrons: Number(c.patrons),
         share: totalPool ? Math.round((c.amount / totalPool) * 10000) / 10000 : 0,
-        is_you: !!(ownCountry && c.code === ownCountry)
+        is_you: !!(ownCountry && c.code === ownCountry),
+        streak: !!(c.rank === 1 && prevChampCode && c.code === prevChampCode)
       };
     });
 
@@ -522,6 +787,8 @@
         cutoff: cutoff,
         entry_amount: entryAmountFromCutoff(cutoff)
       },
+      open_threshold: OPEN_THRESHOLD,
+      rooms: roomSummaries(st, v),
       countries: countries,
       individuals: top,
       individual_total: ranked.length,
@@ -561,6 +828,13 @@
     for (var i = 0; i < roster.length; i++) {
       if (roster[i].owner_client_id === cid) { own = roster[i]; break; }
     }
+    // Country-room participant projection (for the "room opens now" preview).
+    var othersInRoom = 0;
+    for (var oi = 0; oi < st.individuals.length; oi++) {
+      if (st.individuals[oi].country === country && st.individuals[oi].owner_client_id !== cid) othersInRoom += 1;
+    }
+    var roomBefore = othersInRoom + (own && own.country === country ? 1 : 0);
+    var roomAfter = othersInRoom + 1;
     var prevRank = null;
     var prevCountryRank = null;
     for (var c1 = 0; c1 < boardBefore.length; c1++) {
@@ -629,8 +903,78 @@
       cutoff: cutoffAfter,
       entry_amount: entryAmountFromCutoff(cutoffAfter),
       overtaken: overtaken,
-      total_pool_after: totalAfter
+      total_pool_after: totalAfter,
+      room_country: country,
+      room_before: roomBefore,
+      room_participants: roomAfter,
+      room_open_after: roomAfter >= OPEN_THRESHOLD,
+      room_opens_now: !!(roomBefore < OPEN_THRESHOLD && roomAfter >= OPEN_THRESHOLD)
     };
+  }
+
+  // ---- free $1 cheer trial (once per new visitor; not counted in GMV) -----
+  function trialBoost(cidRaw, nickname, country) {
+    var cid = validateClientId(cidRaw);
+    if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    var cc = validateCountry(country);
+    var nick = nickname != null ? validateNickname(nickname) : null;
+    if (nick == null) fail(400, 'invalid_nickname', 'nickname is required');
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    for (var i = 0; i < st.individuals.length; i++) {
+      if (st.individuals[i].owner_client_id === cid) fail(409, 'trial_used', 'the free trial was already used');
+    }
+    for (var j = 0; j < st.individuals.length; j++) {
+      if (String(st.individuals[j].nickname).toLowerCase() === nick.toLowerCase()) {
+        fail(409, 'nickname_taken', 'nickname is already taken by another patron');
+      }
+    }
+    var boardBefore = countryBoard(st.individuals);
+    var prevCountryRank = null;
+    for (var c0 = 0; c0 < boardBefore.length; c0++) {
+      if (boardBefore[c0].code === cc) { prevCountryRank = boardBefore[c0].rank; break; }
+    }
+    var othersInRoom = 0;
+    for (var oi = 0; oi < st.individuals.length; oi++) if (st.individuals[oi].country === cc) othersInRoom += 1;
+    var roomBefore = othersInRoom;
+    var roomAfter = othersInRoom + 1;
+
+    var seq = Number(st.seq.individual) + 1;
+    st.seq.individual = seq;
+    var recordId = 'p' + pad5(seq);
+    var own = {
+      id: recordId, nickname: nick, country: cc, amount: TRIAL_AMOUNT, trial_amount: TRIAL_AMOUNT,
+      motto: '', handle: '', owner_client_id: cid, created_at: iso(now), updated_at: iso(now), seed: false
+    };
+    st.individuals.push(own);
+    saveState(); // USER ACTION (free trial)
+
+    var ranked = sortIndividuals(st.individuals);
+    var board = countryBoard(st.individuals);
+    var ownRank = 0;
+    for (var i2 = 0; i2 < ranked.length; i2++) if (ranked[i2].id === recordId) { ownRank = i2 + 1; break; }
+    var newCountryRank = 0;
+    for (var c1 = 0; c1 < board.length; c1++) if (board[c1].code === cc) { newCountryRank = board[c1].rank; break; }
+    var cutoff = vipCutoffFromRanked(ranked);
+    var totalPool = 0;
+    ranked.forEach(function (x) { totalPool += Number(x.amount); });
+    var receipt = {
+      card_id: 'CRNK-S' + pad2(st.season) + 'W' + pad2(st.week) + '-' + recordId,
+      season: Number(st.season), week: Number(st.week),
+      season_label: seasonLabel(st.season, st.week),
+      nickname: nick, country: cc, country_en: COUNTRY_NAMES_EN[cc] || cc,
+      amount: TRIAL_AMOUNT, total_amount: TRIAL_AMOUNT, motto: '', handle: '',
+      rank: ownRank, prev_rank: null, is_new: true,
+      country_rank: newCountryRank, prev_country_rank: prevCountryRank,
+      is_vip: ownRank <= VIP_SIZE, prev_is_vip: false, vip_unlocked_now: false,
+      vip_cutoff: cutoff, entry_amount: entryAmountFromCutoff(cutoff),
+      overtaken: [], total_pool: totalPool,
+      room_country: cc, room_participants: roomAfter, room_open_after: roomAfter >= OPEN_THRESHOLD,
+      room_opens_now: !!(roomBefore < OPEN_THRESHOLD && roomAfter >= OPEN_THRESHOLD),
+      trial: true, ts: iso(now), demo: true
+    };
+    return { ok: true, trial: true, amount: TRIAL_AMOUNT, receipt: receipt, state: snapshot(cid) };
   }
 
   function previewBoost(cidRaw, nickname, country, amount) {
@@ -662,13 +1006,14 @@
     return { ok: true, projection: proj };
   }
 
-  function boost(cidRaw, nickname, country, amount, motto) {
+  function boost(cidRaw, nickname, country, amount, motto, handle) {
     var cid = validateClientId(cidRaw);
     if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
     var nick = validateNickname(nickname);
     var cc = validateCountry(country);
     var amt = parseAmount(amount);
     var mottoVal = motto != null ? validateMotto(motto) : null;
+    var handleVal = validateHandle(handle);
 
     var now = new Date();
     ensureCurrent(now);
@@ -697,6 +1042,12 @@
         if (rankedBefore[i1].id === own.id) { prevRank = i1 + 1; break; }
       }
     }
+    var othersInRoom = 0;
+    for (var oi = 0; oi < st.individuals.length; oi++) {
+      if (st.individuals[oi].country === cc && st.individuals[oi].owner_client_id !== cid) othersInRoom += 1;
+    }
+    var roomBefore = othersInRoom + (own && own.country === cc ? 1 : 0);
+    var roomAfter = othersInRoom + 1;
 
     var recordId;
     if (own) {
@@ -704,6 +1055,7 @@
       own.nickname = nick;
       own.country = cc;
       if (mottoVal != null) own.motto = mottoVal;
+      if (handleVal != null) own.handle = handleVal;
       own.updated_at = iso(now);
       recordId = own.id;
     } else {
@@ -715,7 +1067,9 @@
         nickname: nick,
         country: cc,
         amount: amt,
+        trial_amount: 0,
         motto: mottoVal || '',
+        handle: handleVal || '',
         owner_client_id: cid,
         created_at: iso(now),
         updated_at: iso(now),
@@ -765,6 +1119,7 @@
       amount: amt,
       total_amount: Number(own.amount),
       motto: own.motto || '',
+      handle: own.handle || '',
       rank: ownRank,
       prev_rank: prevRank,
       is_new: prevRank == null,
@@ -777,82 +1132,133 @@
       entry_amount: entryAmountFromCutoff(cutoff),
       overtaken: overtaken,
       total_pool: totalPool,
+      room_country: cc,
+      room_participants: roomAfter,
+      room_open_after: roomAfter >= OPEN_THRESHOLD,
+      room_opens_now: !!(roomBefore < OPEN_THRESHOLD && roomAfter >= OPEN_THRESHOLD),
       ts: iso(now),
       demo: true
     };
     return { ok: true, demo: true, receipt: receipt, state: snapshot(cid) };
   }
 
-  // ---- VIP lounge chat -----------------------------------------------------
-  function chatMessages(rawCid) {
+  // ---- VIP lounge chat (global room + country rooms) -----------------------
+  function roomChatStore(st, roomId) {
+    if (roomId === 'global') { if (!Array.isArray(st.chat)) st.chat = []; return st.chat; }
+    if (!st.room_chat || typeof st.room_chat !== 'object') st.room_chat = {};
+    if (!Array.isArray(st.room_chat[roomId])) st.room_chat[roomId] = [];
+    return st.room_chat[roomId];
+  }
+
+  function chatMessages(rawCid, roomRaw) {
     var cid = rawCid ? validateClientId(rawCid) : '';
+    var roomId = normalizeRoom(roomRaw);
     var now = new Date();
     ensureCurrent(now);
     var st = store.state;
     var v = viewerOf(st, cid);
+    var info = roomInfo(st, roomId);
+    var banned = bannedSet(st);
     var blocked = {};
     v.blocked.forEach(function (b) { blocked[String(b).toLowerCase()] = true; });
+    var viewerRank = null;
+    if (roomId === 'global') viewerRank = v.rank;
+    else if (v.country === roomId) viewerRank = v.country_rank;
+    var viewerBanned = !!(v.nickname && isBanned(st, v.nickname));
+    var canPost = !!(info.is_open && viewerRank && viewerRank <= VIP_SIZE && !viewerBanned);
     var messages = [];
     var hidden = 0;
-    (st.chat || []).forEach(function (m) {
-      if (blocked[String(m.nickname).toLowerCase()]) { hidden += 1; return; }
-      messages.push({
-        id: m.id,
-        nickname: m.nickname,
-        country: m.country,
-        rank: m.rank != null ? m.rank : null,
-        text: m.text,
-        ts: m.ts,
-        is_you: !!(cid && m.client_id === cid),
-        is_seed: !!m.seed,
-        vip: (m.rank || 99) <= VIP_SIZE
+    if (info.is_open) {
+      var src = roomId === 'global' ? (st.chat || []) : ((st.room_chat && st.room_chat[roomId]) || []);
+      src.forEach(function (m) {
+        if (banned[String(m.nickname).toLowerCase()]) { hidden += 1; return; }
+        if (blocked[String(m.nickname).toLowerCase()]) { hidden += 1; return; }
+        messages.push({
+          id: m.id,
+          nickname: m.nickname,
+          country: m.country,
+          rank: m.rank != null ? m.rank : null,
+          text: m.text,
+          ts: m.ts,
+          golden: !!m.golden,
+          is_you: !!(cid && m.client_id === cid),
+          is_seed: !!m.seed,
+          vip: (m.rank || 99) <= VIP_SIZE
+        });
       });
-    });
+    }
     return {
       ok: true,
+      room: {
+        id: info.id,
+        code: info.code,
+        participants: info.participants,
+        threshold: info.threshold,
+        is_open: info.is_open,
+        cutoff: info.cutoff,
+        entry_amount: info.entry_amount,
+        viewer_rank: viewerRank || null,
+        can_post: canPost
+      },
+      locked: !info.is_open,
       messages: messages,
       hidden_count: hidden,
       blocked: v.blocked,
       viewer: {
         mode: v.mode,
-        rank: v.rank,
-        is_vip: v.is_vip,
-        cutoff: v.cutoff,
-        entry_amount: v.entry_amount,
-        can_post: v.is_vip
+        rank: viewerRank || null,
+        is_vip: canPost,
+        cutoff: info.cutoff,
+        entry_amount: info.entry_amount,
+        can_post: canPost,
+        banned: viewerBanned
       }
     };
   }
 
-  function postChat(cidRaw, text) {
+  function postChat(cidRaw, roomRaw, text, golden) {
     var cid = validateClientId(cidRaw);
     if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    var roomId = normalizeRoom(roomRaw);
     var now = new Date();
     ensureCurrent(now);
     var st = store.state;
     var v = viewerOf(st, cid);
-    if (!v.is_vip) {
-      fail(403, 'vip_required', 'Only this week\'s TOP 10 patrons can post in the VIP Lounge', {
-        cutoff: v.cutoff,
-        entry_amount: v.entry_amount,
-        rank: v.rank
+    if (v.nickname && isBanned(st, v.nickname)) {
+      fail(403, 'banned', 'This account is blocked by a moderator');
+    }
+    var info = roomInfo(st, roomId);
+    if (!info.is_open) {
+      fail(403, 'room_locked', 'This room opens once ' + OPEN_THRESHOLD + ' patrons from the country join', {
+        room: roomId,
+        participants: info.participants,
+        threshold: info.threshold
+      });
+    }
+    var rank = roomId === 'global' ? v.rank : (v.country === roomId ? v.country_rank : null);
+    if (!rank || rank > VIP_SIZE) {
+      fail(403, 'vip_required', 'Only this room\'s TOP 10 patrons can post', {
+        room: roomId,
+        cutoff: info.cutoff,
+        entry_amount: info.entry_amount,
+        rank: rank
       });
     }
     var clean = validateChatText(text);
     var seq = Number(st.seq.message) + 1;
     st.seq.message = seq;
     var msg = {
-      id: 'm' + pad5(seq),
+      id: (roomId === 'global' ? 'm' : 'c') + pad5(seq),
       nickname: v.nickname,
       country: v.country,
-      rank: v.rank,
+      rank: rank,
       text: clean,
       ts: iso(now),
       seed: false,
       client_id: cid
     };
-    if (!Array.isArray(st.chat)) st.chat = [];
-    st.chat.push(msg);
+    if (golden === true) msg.golden = true;
+    roomChatStore(st, roomId).push(msg);
     saveState(); // USER ACTION
     var out = {
       id: msg.id,
@@ -861,10 +1267,18 @@
       rank: msg.rank,
       text: msg.text,
       ts: msg.ts,
+      golden: !!msg.golden,
       is_you: true,
       vip: true
     };
-    return { ok: true, message: out, viewer: viewerOf(st, cid) };
+    return {
+      ok: true,
+      room: roomId,
+      message: out,
+      golden: !!msg.golden,
+      golden_price: msg.golden ? GOLDEN_PRICE : 0,
+      viewer: viewerOf(st, cid)
+    };
   }
 
   function report(cidRaw, messageId, reason) {
@@ -878,9 +1292,9 @@
     var now = new Date();
     ensureCurrent(now);
     var st = store.state;
-    var target = null;
-    (st.chat || []).forEach(function (m) { if (m.id === messageId) target = m; });
-    if (!target) fail(404, 'message_not_found', 'message does not exist');
+    var hit = findMessage(st, messageId);
+    if (!hit) fail(404, 'message_not_found', 'message does not exist');
+    var target = hit.msg;
     for (var i = 0; i < store.reports.length; i++) {
       var r = store.reports[i];
       if (r.message_id === messageId && r.reporter_client_id === cid) {
@@ -891,6 +1305,7 @@
     st.seq.report = seq + 1;
     var rec = {
       id: 'r' + pad5(seq),
+      room: hit.room,
       message_id: messageId,
       message_nickname: target.nickname,
       message_text: target.text,
@@ -954,8 +1369,291 @@
     return { ok: true, blocked: remaining };
   }
 
-  // ---- season reset (demo) -------------------------------------------------
-  function resetSeason(confirm) {
+  // ---- social feed ---------------------------------------------------------
+  function feedAuthor(st, post, ranked) {
+    var i;
+    if (post.client_id) {
+      for (i = 0; i < ranked.length; i++) {
+        if (ranked[i].owner_client_id === post.client_id) return { rec: ranked[i], rank: i + 1 };
+      }
+    }
+    if (post.nickname) {
+      for (i = 0; i < ranked.length; i++) {
+        if (String(ranked[i].nickname).toLowerCase() === String(post.nickname).toLowerCase()) {
+          return { rec: ranked[i], rank: i + 1 };
+        }
+      }
+    }
+    return { rec: null, rank: null };
+  }
+
+  function feedPayload(cidRaw) {
+    var cid = cidRaw ? validateClientId(cidRaw) : '';
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    var ranked = sortIndividuals(st.individuals);
+    var banned = bannedSet(st);
+    var posts = [];
+    (store.feed || []).forEach(function (p) {
+      if (banned[String(p.nickname).toLowerCase()]) return;
+      var a = feedAuthor(st, p, ranked);
+      var likes = Array.isArray(p.likes) ? p.likes : [];
+      var rk = a.rank;
+      var cc = a.rec ? a.rec.country : (p.country || '');
+      posts.push({
+        id: p.id,
+        nickname: p.nickname,
+        country: cc || p.country || '',
+        gender: p.gender || '',
+        text: p.text || '',
+        image: p.image || null,
+        ts: p.ts,
+        demo: !!p.demo,
+        author_rank: rk,
+        author_top10: !!(rk && rk <= VIP_SIZE),
+        author_is_you: !!(a.rec && cid && a.rec.owner_client_id === cid),
+        like_count: (Number(p.likes_base) || 0) + likes.length,
+        liked_by_me: !!(cid && likes.indexOf(cid) >= 0),
+        is_you: !!(cid && p.client_id && p.client_id === cid),
+        can_delete: !!(cid && p.client_id && p.client_id === cid)
+      });
+    });
+    posts.sort(function (x, y) { return String(y.ts).localeCompare(String(x.ts)); });
+    return { ok: true, posts: posts, count: posts.length };
+  }
+
+  function createFeedPost(cidRaw, textRaw, genderRaw, imageRaw) {
+    var cid = validateClientId(cidRaw);
+    if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    var text = '';
+    if (textRaw != null) {
+      if (typeof textRaw !== 'string') fail(400, 'invalid_post', 'text must be a string');
+      text = textRaw.replace(CONTROL_RE, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+      if (text.length > FEED_TEXT_MAX) fail(400, 'invalid_post', 'text exceeds ' + FEED_TEXT_MAX + ' characters');
+      text = filterProfanity(text).text;
+    }
+    var gender = genderRaw == null ? '' : String(genderRaw).toLowerCase();
+    if (gender !== '' && gender !== 'f' && gender !== 'm') fail(400, 'invalid_gender', 'gender must be f, m or empty');
+    var image = null;
+    if (imageRaw != null && imageRaw !== '') {
+      if (typeof imageRaw !== 'string' || imageRaw.indexOf('data:image/') !== 0) {
+        fail(400, 'invalid_image', 'image must be a data:image URL');
+      }
+      if (imageRaw.length > FEED_IMAGE_MAX) fail(400, 'image_too_large', 'image is too large');
+      image = imageRaw;
+    }
+    if (!text && !image) fail(400, 'invalid_post', 'text or image is required');
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    var v = viewerOf(st, cid);
+    if (v.nickname && isBanned(st, v.nickname)) fail(403, 'banned', 'This account is blocked by a moderator');
+    var nick = v.nickname || ('Guest' + cid.slice(0, 5));
+    var cc = v.country || '';
+    var seq = Number(st.seq.feed) + 1;
+    st.seq.feed = seq;
+    var post = {
+      id: 'f' + pad5(seq), nickname: nick, country: cc, gender: gender, text: text, image: image,
+      ts: iso(now), seed: false, demo: false, client_id: cid, likes: [], likes_base: 0
+    };
+    store.feed.push(post);
+    saveFeed(); // USER ACTION
+    saveState(); // persists seq.feed
+    return feedPayload(cid);
+  }
+
+  function toggleFeedLike(cidRaw, postId) {
+    var cid = validateClientId(cidRaw);
+    if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    var now = new Date();
+    ensureCurrent(now);
+    var post = null;
+    store.feed.forEach(function (p) { if (p.id === postId) post = p; });
+    if (!post) fail(404, 'post_not_found', 'post does not exist');
+    if (!Array.isArray(post.likes)) post.likes = [];
+    var idx = post.likes.indexOf(cid);
+    var liked;
+    if (idx >= 0) { post.likes.splice(idx, 1); liked = false; } else { post.likes.push(cid); liked = true; }
+    saveFeed(); // USER ACTION
+    var payload = feedPayload(cid);
+    payload.liked = liked;
+    payload.post_id = postId;
+    return payload;
+  }
+
+  function deleteFeedPost(cidRaw, postId) {
+    var cid = validateClientId(cidRaw);
+    if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    var now = new Date();
+    ensureCurrent(now);
+    var post = null;
+    store.feed.forEach(function (p) { if (p.id === postId) post = p; });
+    if (!post) fail(404, 'post_not_found', 'post does not exist');
+    if (post.client_id !== cid) fail(403, 'not_owner', 'only the author can delete this post');
+    store.feed = store.feed.filter(function (p) { return p.id !== postId; });
+    saveFeed(); // USER ACTION
+    return feedPayload(cid);
+  }
+
+  function reportFeedPost(cidRaw, postId, reason) {
+    var cid = validateClientId(cidRaw);
+    if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    reason = String(reason || 'other').trim().toLowerCase();
+    if (reason !== 'spam' && reason !== 'abuse' && reason !== 'other') {
+      fail(400, 'invalid_reason', 'reason must be spam, abuse or other');
+    }
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    var post = null;
+    store.feed.forEach(function (p) { if (p.id === postId) post = p; });
+    if (!post) fail(404, 'post_not_found', 'post does not exist');
+    for (var i = 0; i < store.reports.length; i++) {
+      var r = store.reports[i];
+      if (r.message_id === postId && r.reporter_client_id === cid) {
+        fail(409, 'already_reported', 'you have already reported this post');
+      }
+    }
+    var seq = Number(st.seq.report);
+    st.seq.report = seq + 1;
+    var rid = 'r' + pad5(seq);
+    var snippet = (post.text || '').slice(0, 120) || '[photo]';
+    store.reports.push({
+      id: rid, room: 'feed', kind: 'feed', message_id: postId, message_nickname: post.nickname,
+      message_text: snippet, reporter_client_id: cid, reason: reason, status: 'open', ts: iso(now)
+    });
+    saveReports(); // USER ACTION
+    saveState();   // persists seq.report
+    var openCount = 0;
+    store.reports.forEach(function (x) { if (x.status === 'open') openCount += 1; });
+    return { ok: true, report_id: rid, open_reports: openCount };
+  }
+
+  // ---- admin console (DEMO PIN) -------------------------------------------
+  function requireAdmin(pin) {
+    if (pin == null || String(pin) !== ADMIN_PIN) {
+      fail(403, 'admin_required', 'operator PIN is required');
+    }
+  }
+
+  function adminStats() {
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    var ranked = sortIndividuals(st.individuals);
+    var boostTotal = 0;
+    var trialTotal = 0;
+    var patrons = 0;
+    var trialPatrons = 0;
+    ranked.forEach(function (r) {
+      var ta = Number(r.trial_amount) || 0;
+      var paid = Number(r.amount) - ta;
+      boostTotal += paid;
+      trialTotal += ta;
+      if (paid > 0) patrons += 1;
+      if (ta > 0) trialPatrons += 1;
+    });
+    var gc = goldenCount(st);
+    var addon = gc * GOLDEN_PRICE;
+    var gmv = boostTotal + addon;
+    var fee = pyRound(gmv * FEE_RATE);
+    var net = gmv - fee;
+    var visitors = Math.max(patrons + trialPatrons, Number(st.visitors) || 0);
+    var board = countryBoard(st.individuals);
+    var countries = board.map(function (c) {
+      return {
+        code: c.code,
+        amount: Number(c.amount),
+        patrons: Number(c.patrons),
+        share: boostTotal ? Math.round((c.amount / boostTotal) * 10000) / 10000 : 0
+      };
+    });
+    var reports = store.reports.slice().sort(function (a, b) {
+      if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+      return String(b.ts).localeCompare(String(a.ts));
+    });
+    var openCount = 0;
+    reports.forEach(function (r) { if (r.status === 'open') openCount += 1; });
+    return {
+      ok: true,
+      season: Number(st.season),
+      week: Number(st.week),
+      reset_at: st.reset_at,
+      gmv: gmv,
+      boost_total: boostTotal,
+      golden_count: gc,
+      golden_total: addon,
+      golden_price: GOLDEN_PRICE,
+      trial_patrons: trialPatrons,
+      trial_total: trialTotal,
+      fee_rate: FEE_RATE,
+      fee: fee,
+      net: net,
+      patrons: patrons,
+      visitors: visitors,
+      conversion: visitors ? patrons / visitors : 0,
+      arppu: patrons ? gmv / patrons : 0,
+      countries: countries,
+      reports: reports,
+      open_reports: openCount,
+      banned: (st.banned || []).slice(),
+      waitlist_count: store.waitlist.length,
+      waitlist: store.waitlist.slice()
+    };
+  }
+
+  function adminReportAction(pin, reportId, action) {
+    requireAdmin(pin);
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    var rec = null;
+    store.reports.forEach(function (r) { if (r.id === reportId) rec = r; });
+    if (!rec) fail(404, 'report_not_found', 'report does not exist');
+    if (action === 'delete') {
+      deleteMessage(st, rec.message_id);
+      store.reports.forEach(function (r) {
+        if (r.message_id === rec.message_id && r.status === 'open') {
+          r.status = 'resolved';
+          r.action = 'deleted';
+          r.resolved_at = iso(now);
+        }
+      });
+      saveReports();
+      saveState();
+    } else if (action === 'dismiss') {
+      rec.status = 'dismissed';
+      rec.action = 'dismissed';
+      rec.resolved_at = iso(now);
+      saveReports();
+    } else {
+      fail(400, 'invalid_action', 'action must be delete or dismiss');
+    }
+    return adminStats();
+  }
+
+  function adminUserAction(pin, nickname, action) {
+    requireAdmin(pin);
+    var nick = cleanSingleLine(nickname, NICKNAME_MAX, 'nickname', 1);
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    if (!Array.isArray(st.banned)) st.banned = [];
+    if (action === 'ban') {
+      if (!isBanned(st, nick)) st.banned.push(nick);
+    } else if (action === 'unban') {
+      st.banned = st.banned.filter(function (n) { return String(n).toLowerCase() !== nick.toLowerCase(); });
+    } else {
+      fail(400, 'invalid_action', 'action must be ban or unban');
+    }
+    saveState(); // USER ACTION (operator)
+    return adminStats();
+  }
+
+  // ---- season reset (operator only) ----------------------------------------
+  function resetSeason(confirm, pin) {
+    requireAdmin(pin);
     if (confirm !== true) fail(400, 'confirmation_required', 'confirm must be true');
     var now = new Date();
     ensureCurrent(now);
@@ -996,19 +1694,34 @@
   var ROUTES = {
     'GET /api/health': function () { return [200, health()]; },
     'GET /api/state': function (q) { return [200, snapshot(q.get('client_id') || null)]; },
-    'GET /api/chat': function (q) { return [200, chatMessages(q.get('client_id') || null)]; },
+    'GET /api/chat': function (q) { return [200, chatMessages(q.get('client_id') || null, q.get('room') || null)]; },
     'POST /api/boost': function (q, b) {
-      return [200, boost(b.client_id || '', b.nickname, b.country, b.amount, b.motto == null ? null : b.motto)];
+      return [200, boost(b.client_id || '', b.nickname, b.country, b.amount, b.motto == null ? null : b.motto, b.handle == null ? null : b.handle)];
+    },
+    'POST /api/trial': function (q, b) {
+      return [200, trialBoost(b.client_id || '', b.nickname == null ? null : b.nickname, b.country)];
     },
     'POST /api/boost/preview': function (q, b) {
       return [200, previewBoost(b.client_id == null ? '' : b.client_id, b.nickname == null ? null : b.nickname, b.country, b.amount)];
     },
-    'POST /api/chat': function (q, b) { return [200, postChat(b.client_id || '', b.text == null ? '' : b.text)]; },
+    'POST /api/chat': function (q, b) {
+      return [200, postChat(b.client_id || '', b.room == null ? null : b.room, b.text == null ? '' : b.text, b.golden === true)];
+    },
     'POST /api/report': function (q, b) { return [200, report(b.client_id || '', b.message_id, b.reason)]; },
     'POST /api/block': function (q, b) { return [200, block(b.client_id || '', b.nickname)]; },
     'POST /api/unblock': function (q, b) { return [200, unblock(b.client_id || '', b.nickname)]; },
-    'POST /api/season/reset': function (q, b) { return [200, resetSeason(b.confirm)]; },
-    'POST /api/waitlist': function (q, b) { return [201, joinWaitlist(b.contact, b.country, b.note == null ? null : b.note)]; }
+    'POST /api/season/reset': function (q, b) { return [200, resetSeason(b.confirm, b.pin)]; },
+    'GET /api/feed': function (q) { return [200, feedPayload(q.get('client_id') || null)]; },
+    'POST /api/feed': function (q, b) {
+      return [200, createFeedPost(b.client_id || '', b.text == null ? null : b.text, b.gender == null ? '' : b.gender, b.image == null ? null : b.image)];
+    },
+    'POST /api/feed/like': function (q, b) { return [200, toggleFeedLike(b.client_id || '', b.post_id)]; },
+    'POST /api/feed/delete': function (q, b) { return [200, deleteFeedPost(b.client_id || '', b.post_id)]; },
+    'POST /api/feed/report': function (q, b) { return [200, reportFeedPost(b.client_id || '', b.post_id, b.reason)]; },
+    'POST /api/waitlist': function (q, b) { return [201, joinWaitlist(b.contact, b.country, b.note == null ? null : b.note)]; },
+    'POST /api/admin/stats': function (q, b) { requireAdmin(b.pin); return [200, adminStats()]; },
+    'POST /api/admin/report': function (q, b) { return [200, adminReportAction(b.pin, b.report_id, b.action)]; },
+    'POST /api/admin/user': function (q, b) { return [200, adminUserAction(b.pin, b.nickname, b.action)]; }
   };
 
   function jsonResponse(status, payload) {
@@ -1081,6 +1794,8 @@
   // Small read-only surface for debugging / verification tests.
   window.__apex10Mock = {
     keys: KEYS,
+    openThreshold: OPEN_THRESHOLD,
+    roomCountries: ROOM_COUNTRIES.slice(),
     storageKeys: function () {
       var out = [];
       try {
@@ -1088,6 +1803,8 @@
       } catch (e) { /* ignore */ }
       return out.sort();
     },
-    snapshot: function (cid) { return snapshot(cid || null); }
+    snapshot: function (cid) { return snapshot(cid || null); },
+    roomInfo: function (roomId) { return roomInfo(store.state, roomId === 'global' ? 'global' : normalizeRoom(roomId)); },
+    adminStats: function (pin) { requireAdmin(pin); return adminStats(); }
   };
 })();

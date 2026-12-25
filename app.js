@@ -11,8 +11,11 @@
   var PACKS = I18N.packs;
   var FALLBACK = I18N.fallback || 'en';
 
-  var TIERS = [10, 50, 100, 500, 1000, 5000];
+  var TIERS = [1, 5, 10, 50, 100, 500, 1000, 5000];
+  var MIN_AMOUNT = 1;
+  var MAX_AMOUNT = 100000;
   var CHAT_POLL_MS = 5000;
+  var OPEN_THRESHOLD_DEFAULT = 10;
 
   // ---- state ---------------------------------------------------------------
   var lang = 'ko';
@@ -22,6 +25,21 @@
   var identity = { nickname: '', country: '', motto: '' };
   var tab = 'rankings';
   var seg = 'country';
+  var room = 'global';
+  var rooms = [];
+  var pendingRoom = null;
+  var goldenOn = false;
+  var boostTarget = null;
+  var adminPin = null;
+  var adminStats = null;
+  var trialUsed = false;
+  var trialBusy = false;
+  var fxTimer = null;
+  var celebrateTimer = null;
+  var feed = null;
+  var feedFilter = 'all';
+  var feedImage = null;
+  var feedBusy = false;
   var chat = null;
   var chatTimer = null;
   var lastChatCount = -1;
@@ -202,6 +220,14 @@
     return api('/api/state?client_id=' + encodeURIComponent(clientId)).then(function (data) {
       state = data;
       clockOffset = new Date(data.server_time).getTime() - Date.now();
+      rooms = data.rooms || [];
+      if (pendingRoom) {
+        var exists = rooms.some(function (r) { return r.id === pendingRoom; });
+        room = exists ? pendingRoom : 'global';
+        pendingRoom = null;
+      }
+      var still = rooms.some(function (r) { return r.id === room; });
+      if (!still) { room = 'global'; chat = null; }
       renderAll();
       return data;
     });
@@ -256,9 +282,188 @@
     }
   }
 
+  // Language → home country used for the first-visit free $1 cheer trial.
+  var LANG_COUNTRY = {
+    ko: 'KR', en: 'US', ja: 'JP', 'zh-CN': 'CN', 'zh-TW': 'TW', es: 'ES', fr: 'FR', de: 'DE', it: 'IT',
+    pt: 'PT', ru: 'RU', ar: 'AE', hi: 'IN', th: 'TH', vi: 'VN', tr: 'TR', id: 'ID'
+  };
+
+  // ---- King's Spotlight · #1 patron billboard ------------------------------
+  function renderSpotlight() {
+    var el = $('#spotlight');
+    if (!el) return;
+    var top = state && state.individuals && state.individuals.length ? state.individuals[0] : null;
+    if (!top || top.rank !== 1) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    var motto = top.motto || t('spotlight.defaultMotto');
+    var isYou = !!top.is_you;
+    el.className = 'spotlight' + (isYou ? ' is-you' : '');
+    el.innerHTML = '<span class="sp-glow" aria-hidden="true"></span>'
+      + '<div class="sp-top"><span class="sp-kicker caps">' + esc(t('spotlight.kicker')) + '</span>'
+      + (isYou ? '<span class="sp-you">' + esc(t('spotlight.you')) + '</span>' : '')
+      + '<span class="sp-amount num">' + esc(formatMoney(top.amount)) + '</span></div>'
+      + '<div class="sp-main">'
+      + '<span class="sp-crown" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M3 8.4l4.7 3.3L12 5l4.3 6.7L21 8.4l-1.7 9.4H4.7L3 8.4z"/></svg></span>'
+      + '<span class="sp-name" dir="auto">' + esc(top.nickname) + '</span>'
+      + '<span class="sp-flag" aria-hidden="true">' + flagEmoji(top.country) + '</span>'
+      + '<span class="sp-country">' + esc(countryName(top.country)) + '</span>'
+      + '</div>'
+      + '<p class="sp-motto" dir="auto">\u201C' + esc(motto) + '\u201D</p>'
+      + '<div class="sp-foot">'
+      + (top.handle ? '<span class="sp-handle" dir="auto">' + esc(top.handle) + '</span>' : '')
+      + '<span class="sp-perk">' + esc(t('spotlight.perk')) + '</span>'
+      + '</div>';
+  }
+
+  // ---- Nation clash · #1 vs #2 live VS bar ---------------------------------
+  function renderVsBar() {
+    var el = $('#vsBar');
+    if (!el) return;
+    if (!state || seg !== 'country' || !state.countries || state.countries.length < 2) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    var a = state.countries[0];
+    var b = state.countries[1];
+    var sum = Math.max(1, Number(a.amount) + Number(b.amount));
+    var pa = Math.round((a.amount / sum) * 1000) / 10;
+    var pb = Math.round((1000 - pa * 10)) / 10;
+    el.hidden = false;
+    el.innerHTML = '<div class="vs-head"><span class="vs-title caps">' + esc(t('rank.vsTitle')) + '</span>'
+      + '<span class="vs-gap num" id="vsGap">' + esc(t('rank.vsGap', { amount: formatMoney(a.amount - b.amount) })) + '</span></div>'
+      + '<div class="vs-row" dir="ltr">'
+      + '<div class="vs-side vs-a"><span class="vs-pos">1</span><span class="vs-flag" aria-hidden="true">' + flagEmoji(a.code) + '</span>'
+      + '<span class="vs-name">' + esc(countryName(a.code)) + '</span><span class="vs-amt num">' + esc(formatMoney(a.amount)) + '</span></div>'
+      + '<span class="vs-tag">VS</span>'
+      + '<div class="vs-side vs-b"><span class="vs-amt num">' + esc(formatMoney(b.amount)) + '</span>'
+      + '<span class="vs-name">' + esc(countryName(b.code)) + '</span><span class="vs-flag" aria-hidden="true">' + flagEmoji(b.code) + '</span><span class="vs-pos">2</span></div>'
+      + '</div>'
+      + '<div class="vs-track" dir="ltr"><span class="vs-fill vs-fill-a" style="width:' + pa + '%">' + esc(formatPercent(a.amount / sum, 0)) + '</span>'
+      + '<span class="vs-fill vs-fill-b" style="width:' + pb + '%">' + esc(formatPercent(b.amount / sum, 0)) + '</span></div>';
+  }
+
+  // ---- First-visit free $1 cheer trial -------------------------------------
+  function trialUsedFlag() {
+    if (trialUsed) return true;
+    if (storeGet('apex10_trial_v1') === '1') { trialUsed = true; return true; }
+    return false;
+  }
+
+  function renderTrialBar() {
+    var el = $('#trialBar');
+    if (!el) return;
+    var v = state && state.viewer;
+    var show = !!(state && v && v.mode === 'spectator' && !v.trial && !trialUsedFlag());
+    el.hidden = !show;
+  }
+
+  function trialCountry() { return LANG_COUNTRY[lang] || 'US'; }
+  function trialNickname() { return 'Guest' + String(clientId || '0000').slice(0, 5); }
+
+  function runTrial() {
+    if (!state || trialBusy) return;
+    trialBusy = true;
+    var btn = $('#trialBtn');
+    if (btn) btn.disabled = true;
+    api('/api/trial', { method: 'POST', body: JSON.stringify({ client_id: clientId, country: trialCountry(), nickname: trialNickname() }) })
+      .then(function (res) {
+        trialBusy = false;
+        if (btn) btn.disabled = false;
+        trialUsed = true;
+        storeSet('apex10_trial_v1', '1');
+        var rec = res.receipt || {};
+        identity = { nickname: rec.nickname || trialNickname(), country: rec.country || trialCountry(), motto: '', handle: '' };
+        storeSet('apex10_identity_v1', JSON.stringify(identity));
+        state = res.state;
+        clockOffset = new Date(state.server_time).getTime() - Date.now();
+        rooms = state.rooms || rooms;
+        renderAll();
+        if (rec.prev_country_rank != null && rec.country_rank < rec.prev_country_rank) {
+          celebrate(t('rank.overtakeSuccessCountry', { from: rec.prev_country_rank, to: rec.country_rank }));
+        } else {
+          showToast(t('rank.trialDone', { country: countryName(rec.country) }));
+        }
+      })
+      .catch(function (err) {
+        trialBusy = false;
+        if (btn) btn.disabled = false;
+        if (err && err.code === 'trial_used') {
+          trialUsed = true;
+          storeSet('apex10_trial_v1', '1');
+          renderAll();
+          showToast(t('rank.trialUsed'));
+        } else if (err && err.code === 'nickname_taken') {
+          showToast(t('boost.errorNicknameTaken'));
+        } else {
+          showToast(t('common.error'));
+        }
+      });
+  }
+
+  // ---- Overtake celebration (pure CSS/DOM confetti + crown sparkle) --------
+  function celebrate(text) {
+    var layer = $('#fxLayer');
+    var reduce = false;
+    try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { reduce = false; }
+    if (layer && !reduce) {
+      layer.innerHTML = '';
+      var glyphs = ['\u2726', '\u2727', '\u265B', '\u2605', '\u25C6'];
+      var colors = ['#E2C992', '#C8A96B', '#F4F1EA', '#A8874C'];
+      for (var i = 0; i < 26; i++) {
+        var s = document.createElement('span');
+        s.className = 'fx-piece';
+        s.textContent = glyphs[i % glyphs.length];
+        s.style.setProperty('--x', Math.round(4 + Math.random() * 92) + 'vw');
+        s.style.setProperty('--dx', Math.round(-70 + Math.random() * 140) + 'px');
+        s.style.setProperty('--rot', Math.round(-320 + Math.random() * 640) + 'deg');
+        s.style.setProperty('--d', (1.25 + Math.random() * 0.8).toFixed(2) + 's');
+        s.style.setProperty('--delay', (Math.random() * 0.25).toFixed(2) + 's');
+        s.style.setProperty('--s', Math.round(14 + Math.random() * 12) + 'px');
+        s.style.setProperty('--c', colors[i % colors.length]);
+        layer.appendChild(s);
+      }
+      clearTimeout(fxTimer);
+      fxTimer = setTimeout(function () { layer.innerHTML = ''; }, 2600);
+    }
+    var c = $('#celebrate');
+    if (!c) return;
+    c.textContent = text;
+    c.hidden = false;
+    c.classList.remove('is-show');
+    void c.offsetWidth;
+    c.classList.add('is-show');
+    clearTimeout(celebrateTimer);
+    celebrateTimer = setTimeout(function () { c.classList.remove('is-show'); c.hidden = true; }, 2900);
+  }
+
   // ---- render: rankings ----------------------------------------------------
+  function crownSvg(rank) {
+    if (rank > 3) return '';
+    return '<svg class="crown c' + rank + '" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M3 8.4l4.7 3.3L12 5l4.3 6.7L21 8.4l-1.7 9.4H4.7L3 8.4z"/></svg>';
+  }
+
+  // One-tap overtake: opens the Boost sheet pre-filled with (target amount + $10, min $1)
+  // and the target country.
+  function overtakeBtn(cc, amount, name) {
+    var need = Math.min(MAX_AMOUNT, Math.max(MIN_AMOUNT, Number(amount) + 10));
+    return '<button class="overtake-btn" type="button" data-overtake="' + need + '" data-overtake-amount="' + Number(amount) + '" data-overtake-country="' + esc(cc) + '" data-overtake-name="' + esc(name) + '" aria-label="' + esc(t('rank.overtakeAria', { name: name, amount: formatMoney(need) })) + '">'
+      + '<span class="ob-top">' + esc(t('rank.overtake')) + '</span>'
+      + '<span class="ob-amt num">+' + esc(formatMoney(need)) + '</span>'
+      + '</button>';
+  }
+
+  function isClosing(above, row) {
+    if (!above || !row || row.rank <= 1 || row.rank > 3 || above.rank !== row.rank - 1) return false;
+    var gap = Number(above.amount) - Number(row.amount);
+    return gap > 0 && gap <= Number(above.amount) * 0.15;
+  }
+
   function renderRankings() {
     if (!state) return;
+    renderSpotlight();
+    renderVsBar();
+    renderTrialBar();
     $$('.seg-btn').forEach(function (b) {
       var on = b.getAttribute('data-seg') === seg;
       b.classList.toggle('is-active', on);
@@ -271,20 +476,32 @@
     if (seg === 'country') {
       $('#rankTitle').textContent = t('rank.countryTitle');
       $('#rankSub').textContent = t('rank.countrySub');
-      var top = state.countries.length ? state.countries[0].amount : 1;
-      state.countries.forEach(function (c) {
-        var gap = c.rank === 1 ? t('rank.leader') : t('rank.behind', { amount: formatMoney(top - c.amount) });
+      var list = state.countries;
+      var top = list.length ? list[0].amount : 1;
+      list.forEach(function (c, i) {
+        var above = i > 0 ? list[i - 1] : null;
+        var gap;
+        if (c.rank === 1) {
+          gap = list[1] ? t('rank.leadGap', { amount: formatMoney(top - list[1].amount) }) : t('rank.leader');
+        } else {
+          gap = t('rank.behind', { amount: formatMoney(top - c.amount) });
+        }
+        var closing = isClosing(above, c);
         var width = Math.max(3, Math.round((c.amount / top) * 100));
-        html += '<div class="row country-row' + (c.is_you ? ' is-you' : '') + (c.rank <= 3 ? ' is-top' : '') + '">'
-          + '<span class="rank">' + pad2(c.rank) + '</span>'
+        html += '<div class="row country-row' + (c.is_you ? ' is-you' : '') + (c.rank <= 3 ? ' is-top is-r' + c.rank : '') + '" data-country="' + esc(c.code) + '">'
+          + '<span class="rank">' + crownSvg(c.rank) + '<span class="rank-num">' + pad2(c.rank) + '</span></span>'
           + '<span class="flag" aria-hidden="true">' + flagEmoji(c.code) + '</span>'
           + '<div class="row-main">'
           + '<div class="row-line"><span class="row-name" dir="auto">' + esc(countryName(c.code)) + '</span>'
-          + (c.is_you ? '<span class="you-chip">' + esc(t('rank.you')) + '</span>' : '') + '</div>'
+          + (c.is_you ? '<span class="you-chip">' + esc(t('rank.you')) + '</span>' : '')
+          + (c.streak ? '<span class="streak-chip">' + esc(t('rank.streak')) + '</span>' : '')
+          + '</div>'
+          + (closing ? '<div class="row-line"><span class="closing-chip">' + esc(t('rank.closing')) + '</span></div>' : '')
           + '<div class="share-track"><span class="share-fill" style="width:' + width + '%"></span></div>'
           + '</div>'
           + '<div class="row-side"><span class="row-amount">' + esc(formatMoney(c.amount)) + '</span>'
           + '<span class="row-gap">' + esc(gap) + '</span></div>'
+          + (c.is_you ? '<span class="over-empty" aria-hidden="true"></span>' : overtakeBtn(c.code, c.amount, countryName(c.code)))
           + '</div>';
       });
       note.textContent = t('rank.countriesNote', { countries: formatNumber(state.countries.length), patrons: formatNumber(state.total_patrons) });
@@ -293,27 +510,35 @@
       $('#rankTitle').textContent = t('rank.individualTitle');
       $('#rankSub').textContent = t('rank.individualSub');
       var entry = state.vip.entry_amount;
-      state.individuals.forEach(function (p) {
+      var plist = state.individuals;
+      plist.forEach(function (p, i) {
         var isTop = p.rank <= 10;
+        var above = i > 0 && plist[i - 1].rank === p.rank - 1 ? plist[i - 1] : null;
+        var closing = isClosing(above, p);
         var side2 = '';
         if (isTop) side2 += '<span class="vip-chip">' + esc(t('rank.vipBadge')) + '</span>';
-        if (p.is_you) {
+        if (p.rank === 1 && plist[1] && plist[1].rank === 2) {
+          side2 += '<span class="row-gap">' + esc(t('rank.leadGap', { amount: formatMoney(p.amount - plist[1].amount) })) + '</span>';
+        } else if (p.is_you) {
           var ownGap = isTop ? t('rank.vipUnlocked') : t('rank.gapVip', { amount: formatMoney(Math.max(0, entry - p.amount)) });
           side2 += '<span class="row-gap">' + esc(ownGap) + '</span>';
         } else if (!isTop) {
           side2 += '<span class="row-gap">' + esc(t('rank.gapVip', { amount: formatMoney(Math.max(0, entry - p.amount)) })) + '</span>';
         }
-        html += '<div class="row indiv-row' + (isTop ? ' is-top' : '') + (p.is_you ? ' is-you' : '') + '">'
-          + '<span class="rank">' + pad2(p.rank) + '</span>'
+        html += '<div class="row indiv-row' + (isTop ? ' is-top' : '') + (p.is_you ? ' is-you' : '') + (p.rank <= 3 ? ' is-r' + p.rank : '') + '" data-rank="' + esc(String(p.rank)) + '">'
+          + '<span class="rank">' + crownSvg(p.rank) + '<span class="rank-num">' + pad2(p.rank) + '</span></span>'
           + '<div class="row-main">'
           + '<div class="row-line"><span class="row-name" dir="auto">' + esc(p.nickname) + '</span>'
           + '<span class="flag" aria-hidden="true">' + flagEmoji(p.country) + '</span>'
           + '<span class="row-country">' + esc(countryName(p.country)) + '</span>'
           + (p.is_you ? '<span class="you-chip">' + esc(t('rank.you')) + '</span>' : '')
+          + (p.streak ? '<span class="streak-chip">' + esc(t('rank.streak')) + '</span>' : '')
           + '</div>'
+          + (closing ? '<div class="row-line"><span class="closing-chip">' + esc(t('rank.closing')) + '</span></div>' : '')
           + (p.motto ? '<div class="row-motto" dir="auto">' + esc(p.motto) + '</div>' : '')
           + '</div>'
           + '<div class="row-side"><span class="row-amount">' + esc(formatMoney(p.amount)) + '</span>' + side2 + '</div>'
+          + (p.is_you ? '<span class="over-empty" aria-hidden="true"></span>' : overtakeBtn(p.country, p.amount, p.nickname))
           + '</div>';
       });
       note.textContent = '';
@@ -322,17 +547,293 @@
     body.innerHTML = html;
   }
 
+  // ---- render: 2-tier lounge rooms (global TOP 10 + country rooms) --------
+  function roomLabel(r) {
+    return r.id === 'global' ? t('room.global') : countryName(r.code);
+  }
+
+  function renderRooms() {
+    var bar = $('#roomBar');
+    if (!bar) return;
+    if (!rooms.length) { bar.innerHTML = ''; renderRoomStatus(); return; }
+    var html = '';
+    rooms.forEach(function (r) {
+      var active = r.id === room;
+      var flag = r.code ? flagEmoji(r.code) : '\uD83C\uDF0D';
+      var lock = r.is_open ? '' : '<svg class="rc-lock" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+      html += '<button class="room-chip' + (active ? ' is-active' : '') + (r.is_open ? '' : ' is-locked') + (r.is_you ? ' is-you' : '') + '" type="button" role="tab" aria-selected="' + (active ? 'true' : 'false') + '" data-room="' + esc(r.id) + '">'
+        + '<span class="rc-flag" aria-hidden="true">' + flag + '</span>'
+        + '<span class="rc-name" dir="auto">' + esc(roomLabel(r)) + '</span>'
+        + (r.id === 'global' ? '' : '<span class="rc-count num">' + esc(formatNumber(r.participants) + '/' + formatNumber(r.threshold)) + lock + '</span>')
+        + '</button>';
+    });
+    bar.innerHTML = html;
+    renderRoomStatus();
+  }
+
+  function currentRoom() {
+    for (var i = 0; i < rooms.length; i++) if (rooms[i].id === room) return rooms[i];
+    return null;
+  }
+
+  function renderRoomStatus() {
+    var el = $('#roomStatus');
+    if (!el) return;
+    var r = currentRoom();
+    if (!r) { el.textContent = ''; return; }
+    var bits = [];
+    if (r.id === 'global') bits.push(t('room.statusGlobal', { n: formatNumber(r.participants) }));
+    else bits.push(t(r.is_open ? 'room.statusOpen' : 'room.statusLocked', { n: formatNumber(r.participants), need: formatNumber(r.threshold) }));
+    if (r.is_open) {
+      bits.push(t('room.statusCutoff', { amount: formatMoney(r.cutoff) }));
+      bits.push(r.viewer_rank ? t('room.statusMyRank', { rank: r.viewer_rank }) : t('room.statusNotIn'));
+    }
+    el.textContent = bits.join(' · ');
+  }
+
+  function selectRoom(id) {
+    if (room === id) return;
+    room = id;
+    chat = null;
+    goldenOn = false;
+    renderRooms();
+    renderLounge();
+    loadChat();
+    var view = $('#view');
+    if (view) view.scrollTop = 0;
+  }
+
+  function setGolden(on) {
+    goldenOn = !!on;
+    var btn = $('#goldenToggle');
+    if (btn) btn.setAttribute('aria-checked', goldenOn ? 'true' : 'false');
+    var row = $('#goldenRow');
+    if (row) row.classList.toggle('is-on', goldenOn);
+    var form = $('#chatForm');
+    if (form) form.classList.toggle('is-golden', goldenOn);
+    var input = $('#chatInput');
+    if (input) input.setAttribute('placeholder', goldenOn ? t('lounge.goldenPlaceholder') : t('lounge.placeholder'));
+  }
+
+  // ---- social feed ---------------------------------------------------------
+  function feedRankBadge(p) {
+    var flag = p.country ? '<span class="fc-rank-flag" aria-hidden="true">' + flagEmoji(p.country) + '</span> ' : '';
+    if (!p.author_rank) return '<span class="fc-rank is-none">' + esc(t('feed.noRank')) + '</span>';
+    if (p.author_rank === 1) {
+      return '<span class="fc-rank is-r1">' + crownSvg(1) + ' #1 ' + flag + '</span>';
+    }
+    if (p.author_top10) {
+      return '<span class="fc-rank is-top10">' + flag + 'TOP 10 \u00B7 #' + esc(String(p.author_rank)) + '</span>';
+    }
+    return '<span class="fc-rank">#' + esc(String(p.author_rank)) + ' ' + flag + '</span>';
+  }
+
+  function renderFeed() {
+    var list = $('#feedList');
+    if (!list) return;
+    $$('#feedFilters .feed-chip').forEach(function (b) {
+      var on = b.getAttribute('data-feed-filter') === feedFilter;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (!feed) {
+      list.innerHTML = '<div class="chat-empty">' + esc(t('common.loading')) + '</div>';
+      return;
+    }
+    var posts = (feed.posts || []).filter(function (p) { return feedFilter === 'all' || p.gender === feedFilter; });
+    if (!posts.length) {
+      list.innerHTML = '<div class="chat-empty">' + esc(t(feedFilter === 'all' ? 'feed.empty' : 'feed.emptyFilter')) + '</div>';
+      return;
+    }
+    var html = '';
+    posts.forEach(function (p) {
+      var initial = (p.nickname || '?').trim().charAt(0).toUpperCase() || '?';
+      html += '<article class="feed-card' + (p.demo ? ' is-demo' : '') + '" data-post="' + esc(p.id) + '">'
+        + '<div class="fc-head">'
+        + '<div class="fc-avatar" aria-hidden="true">' + esc(initial) + '</div>'
+        + '<div class="fc-who">'
+        + '<div class="fc-name-row"><span class="fc-name" dir="auto">' + esc(p.nickname) + '</span>'
+        + (p.country ? '<span class="fc-country">' + esc(countryName(p.country)) + '</span>' : '')
+        + '</div>'
+        + '<div class="fc-badges">' + feedRankBadge(p)
+        + (p.gender === 'f' ? '<span class="fc-gender">' + esc(t('feed.genderF')) + '</span>' : (p.gender === 'm' ? '<span class="fc-gender">' + esc(t('feed.genderM')) + '</span>' : ''))
+        + (p.demo ? '<span class="fc-demo">' + esc(t('feed.demoBadge')) + '</span>' : '')
+        + (p.is_you ? '<span class="you-chip">' + esc(t('rank.you')) + '</span>' : '')
+        + '</div></div>'
+        + '<span class="fc-time">' + esc(formatTime(p.ts)) + '</span>'
+        + '</div>'
+        + (p.text ? '<p class="fc-text" dir="auto">' + esc(p.text) + '</p>' : '')
+        + (p.image ? '<img class="fc-img" src="' + esc(p.image) + '" alt="' + esc(t('feed.imageAlt')) + '" loading="lazy">' : '')
+        + '<div class="fc-actions">'
+        + '<button class="fc-act fc-like' + (p.liked_by_me ? ' is-on' : '') + '" type="button" data-feed-like="' + esc(p.id) + '" aria-pressed="' + (p.liked_by_me ? 'true' : 'false') + '" aria-label="' + esc(t('feed.likeAria')) + '"><span class="fc-heart" aria-hidden="true">' + (p.liked_by_me ? '\u2665' : '\u2661') + '</span><span class="num">' + esc(formatNumber(p.like_count)) + '</span></button>'
+        + '<button class="fc-act" type="button" data-feed-greet="' + esc(p.id) + '">' + esc(t('feed.greet')) + '</button>'
+        + (p.can_delete
+          ? '<button class="fc-act fc-danger" type="button" data-feed-del="' + esc(p.id) + '">' + esc(t('feed.delete')) + '</button>'
+          : '<button class="fc-act" type="button" data-feed-rep="' + esc(p.id) + '">' + esc(t('lounge.report')) + '</button>')
+        + '</div>'
+        + '</article>';
+    });
+    list.innerHTML = html;
+  }
+
+  function loadFeed() {
+    if (!state) return Promise.resolve();
+    return api('/api/feed?client_id=' + encodeURIComponent(clientId)).then(function (data) {
+      feed = data;
+      if (tab === 'feed') renderFeed();
+    }).catch(function () {
+      if (tab === 'feed') showToast(t('common.networkError'));
+    });
+  }
+
+  function feedPostById(id) {
+    var list = (feed && feed.posts) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  function clearFeedPhoto() {
+    feedImage = null;
+    var prev = $('#feedPreview');
+    if (prev) prev.hidden = true;
+    var img = $('#feedImg');
+    if (img) img.removeAttribute('src');
+    var inp = $('#feedPhoto');
+    if (inp) inp.value = '';
+  }
+
+  function handleFeedPhoto(ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    hideError('#feedError');
+    if (!/^image\//.test(file.type || '') || file.size > 8 * 1024 * 1024) {
+      clearFeedPhoto();
+      showError('#feedError', t('feed.imageTooBig'));
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var dataUrl = String(reader.result || '');
+      var im = new Image();
+      im.onload = function () {
+        try {
+          var MAXD = 720;
+          var scale = Math.min(1, MAXD / Math.max(im.width || 1, im.height || 1));
+          var w = Math.max(1, Math.round((im.width || 1) * scale));
+          var h = Math.max(1, Math.round((im.height || 1) * scale));
+          var c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          var ctx = c.getContext('2d');
+          ctx.fillStyle = '#141416';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(im, 0, 0, w, h);
+          var out = c.toDataURL('image/jpeg', 0.72);
+          if (out.length > 760000) out = c.toDataURL('image/jpeg', 0.55);
+          feedImage = out;
+        } catch (e) {
+          feedImage = dataUrl.length <= 760000 ? dataUrl : null;
+        }
+        if (!feedImage) { clearFeedPhoto(); showError('#feedError', t('feed.imageTooBig')); return; }
+        var img = $('#feedImg');
+        var prev = $('#feedPreview');
+        if (img) { img.src = feedImage; img.alt = t('feed.imageAlt'); }
+        if (prev) prev.hidden = false;
+      };
+      im.onerror = function () { clearFeedPhoto(); showError('#feedError', t('feed.imageTooBig')); };
+      im.src = dataUrl;
+    };
+    reader.onerror = function () { clearFeedPhoto(); showError('#feedError', t('feed.imageTooBig')); };
+    reader.readAsDataURL(file);
+  }
+
+  function submitFeed() {
+    if (!state || feedBusy) return;
+    var ta = $('#feedText');
+    var text = (ta.value || '').trim();
+    var gender = $('#feedGender') ? $('#feedGender').value : '';
+    hideError('#feedError');
+    if (!text && !feedImage) { showError('#feedError', t('feed.errorEmpty')); return; }
+    if (text.length > 280) { showError('#feedError', t('lounge.errorLong')); return; }
+    feedBusy = true;
+    var btn = $('#feedPostBtn');
+    if (btn) btn.disabled = true;
+    api('/api/feed', { method: 'POST', body: JSON.stringify({ client_id: clientId, text: text, gender: gender, image: feedImage }) })
+      .then(function (data) {
+        feedBusy = false;
+        if (btn) btn.disabled = false;
+        feed = data;
+        ta.value = '';
+        if ($('#feedGender')) $('#feedGender').value = '';
+        clearFeedPhoto();
+        renderFeed();
+        showToast(t('feed.posted'));
+        var view = $('#view');
+        if (view) view.scrollTop = 0;
+      })
+      .catch(function (err) {
+        feedBusy = false;
+        if (btn) btn.disabled = false;
+        if (err && err.code === 'image_too_large') showError('#feedError', t('feed.imageTooBig'));
+        else if (err && err.code === 'invalid_post') showError('#feedError', t('feed.errorEmpty'));
+        else if (err && err.code === 'banned') showToast(t('lounge.bannedError'));
+        else showError('#feedError', t('common.error'));
+      });
+  }
+
+  function feedAction(path, payload, toastKey, btn) {
+    if (btn) btn.disabled = true;
+    api(path, { method: 'POST', body: JSON.stringify(payload) })
+      .then(function (data) {
+        feed = data;
+        renderFeed();
+        if (toastKey) showToast(t(toastKey));
+      })
+      .catch(function (err) {
+        if (btn) btn.disabled = false;
+        if (err && err.code === 'already_reported') showToast(t('lounge.alreadyReported'));
+        else if (err && err.code === 'banned') showToast(t('lounge.bannedError'));
+        else showToast(t('common.error'));
+      });
+  }
+
   // ---- render: VIP lounge --------------------------------------------------
   function renderLounge() {
     if (!chat) {
+      $('#roomLocked').hidden = true;
+      $('#loungeBody').hidden = false;
       $('#chatList').innerHTML = '<div class="chat-empty">' + esc(t('common.loading')) + '</div>';
       return;
     }
+    var rm = chat.room || {};
+    var locked = !rm.is_open;
+    $('#roomLocked').hidden = !locked;
+    $('#loungeBody').hidden = locked;
+
+    if (locked) {
+      var n = Number(rm.participants) || 0;
+      var need = Number(rm.threshold) || OPEN_THRESHOLD_DEFAULT;
+      var remain = Math.max(0, need - n);
+      $('#rlProgress').textContent = t('room.lockedProgress', { n: formatNumber(n), need: formatNumber(need), remain: formatNumber(remain) });
+      var fill = $('#rlFill');
+      if (fill) fill.style.width = Math.max(4, Math.min(100, Math.round((n / need) * 100))) + '%';
+      $('#rlJoin').textContent = t('room.joinCta', { country: countryName(rm.code) });
+      var rb = $('#rlBody');
+      if (rb) rb.textContent = t('room.lockedBody', { need: formatNumber(need) });
+      var lb = $('#blockedBar');
+      lb.hidden = true;
+      lb.innerHTML = '';
+      $('#chatList').innerHTML = '';
+      return;
+    }
+
     var v = chat.viewer;
     var spectator = !v.can_post;
     $('#loungeSpectator').hidden = !spectator;
     $('#loungeLock').hidden = !spectator;
     $('#chatForm').hidden = spectator;
+    $('#goldenRow').hidden = spectator;
+    setGolden(spectator ? false : goldenOn);
 
     if (spectator) {
       $('#lockCutoff').textContent = formatMoney(v.cutoff);
@@ -344,8 +845,8 @@
     if (chat.blocked && chat.blocked.length) {
       bb.hidden = false;
       bb.innerHTML = '<span>' + esc(t('lounge.blockedBar', { names: chat.blocked.join(', ') })) + '</span>'
-        + chat.blocked.map(function (n) {
-          return '<button class="chip-unblock" type="button" data-unblock="' + esc(n) + '">' + esc(t('lounge.unblock')) + ' · ' + esc(n) + '</button>';
+        + chat.blocked.map(function (nm) {
+          return '<button class="chip-unblock" type="button" data-unblock="' + esc(nm) + '">' + esc(t('lounge.unblock')) + ' · ' + esc(nm) + '</button>';
         }).join('')
         + (chat.hidden_count ? '<span>' + esc(t('lounge.hidden', { count: formatNumber(chat.hidden_count) })) + '</span>' : '');
     } else {
@@ -361,11 +862,12 @@
     var html = '';
     chat.messages.forEach(function (m) {
       var initial = (m.nickname || '?').trim().charAt(0).toUpperCase() || '?';
-      html += '<div class="msg' + (m.is_you ? ' is-you' : '') + '" data-msg="' + esc(m.id) + '">'
+      html += '<div class="msg' + (m.is_you ? ' is-you' : '') + (m.golden ? ' is-golden' : '') + '" data-msg="' + esc(m.id) + '">'
         + '<div class="msg-avatar" aria-hidden="true">' + esc(initial) + '</div>'
         + '<div class="msg-body">'
         + '<div class="msg-head">'
         + '<span class="msg-name" dir="auto">' + esc(m.nickname) + '</span>'
+        + (m.golden ? '<span class="msg-golden-badge" aria-hidden="true">' + esc(t('lounge.goldenBadge')) + '</span>' : '')
         + (m.rank ? '<span class="msg-rank">#' + esc(String(m.rank)) + '</span>' : '')
         + '<span class="msg-flag" aria-hidden="true">' + flagEmoji(m.country) + '</span>'
         + '<span class="msg-time">' + esc(formatTime(m.ts)) + '</span>'
@@ -374,10 +876,10 @@
           : '<button class="msg-menu" type="button" aria-label="' + esc(t('lounge.menuAria')) + '" data-menu="' + esc(m.id) + '">\u22EF</button>')
         + '</div>'
         + '<div class="msg-text" dir="auto">' + esc(m.text) + '</div>'
-        + '<div class="msg-actions" data-actions="' + esc(m.id) + '" hidden>'
-        + '<button class="msg-act" type="button" data-report="' + esc(m.id) + '">' + esc(t('lounge.report')) + '</button>'
-        + '<button class="msg-act" type="button" data-block="' + esc(m.nickname) + '">' + esc(t('lounge.block')) + '</button>'
-        + '</div>'
+        + (m.is_you ? '' : '<div class="msg-actions" data-actions="' + esc(m.id) + '" hidden>'
+          + '<button class="msg-act" type="button" data-report="' + esc(m.id) + '">' + esc(t('lounge.report')) + '</button>'
+          + '<button class="msg-act" type="button" data-block="' + esc(m.nickname) + '">' + esc(t('lounge.block')) + '</button>'
+          + '</div>')
         + '</div></div>';
     });
     list.innerHTML = html;
@@ -385,8 +887,10 @@
 
   function loadChat() {
     if (!state) return Promise.resolve();
-    return api('/api/chat?client_id=' + encodeURIComponent(clientId)).then(function (data) {
-      var prev = chat ? chat.messages.length : -1;
+    var reqRoom = room;
+    return api('/api/chat?client_id=' + encodeURIComponent(clientId) + '&room=' + encodeURIComponent(reqRoom)).then(function (data) {
+      if (reqRoom !== room) return; // room switched while this request was in flight
+      var prev = chat && chat.messages ? chat.messages.length : -1;
       chat = data;
       if (tab === 'lounge') {
         renderLounge();
@@ -421,18 +925,24 @@
     chatSending = true;
     var btn = $('#chatSend');
     btn.disabled = true;
-    api('/api/chat', { method: 'POST', body: JSON.stringify({ client_id: clientId, text: text }) })
-      .then(function () {
+    var wasGolden = goldenOn === true;
+    api('/api/chat', { method: 'POST', body: JSON.stringify({ client_id: clientId, room: room, text: text, golden: wasGolden }) })
+      .then(function (res) {
         chatSending = false;
         btn.disabled = false;
         input.value = '';
-        return loadChat();
+        setGolden(false);
+        return loadChat().then(function () {
+          if (res && res.golden) showToast(t('lounge.goldenSent'));
+        });
       })
       .catch(function (err) {
         chatSending = false;
         btn.disabled = false;
-        if (err.code === 'vip_required') {
+        if (err.code === 'vip_required' || err.code === 'room_locked') {
           refreshState().then(function () { return loadChat(); });
+        } else if (err.code === 'banned') {
+          showToast(t('lounge.bannedError'));
         } else if (err.code === 'invalid_message') {
           showToast(t('lounge.errorEmpty'));
         } else if (err.code === 'message_too_long') {
@@ -443,6 +953,26 @@
           showToast(t('lounge.sendError'));
         }
       });
+  }
+
+  // ---- room invite (viral loop for locked rooms) ---------------------------
+  function inviteLinkFor(code) {
+    var base = '';
+    try { base = window.location.origin + window.location.pathname; } catch (e) { base = ''; }
+    if (!/^https?:/i.test(base)) base = String(window.location.href || '').split('?')[0].split('#')[0];
+    return base + '?room=' + encodeURIComponent(code);
+  }
+
+  function copyInvite() {
+    if (!chat || !chat.room || !chat.room.code) return;
+    var rm = chat.room;
+    var remain = Math.max(0, rm.threshold - rm.participants);
+    var link = inviteLinkFor(rm.code);
+    var text = t('room.inviteShare', { country: countryName(rm.code), remain: formatNumber(remain), link: link });
+    lastCopiedText = text;
+    window.__apexLastCopied = text;
+    copyText(text).then(function () { showToast(t('room.inviteCopied')); })
+      .catch(function () { showToast(t('receipt.copyFailed')); });
   }
 
   // ---- render: hall of fame ------------------------------------------------
@@ -534,21 +1064,24 @@
 
   function renderAll() {
     if (!state) return;
+    rooms = state.rooms || rooms;
     renderHeader();
     renderEditorial();
+    renderRooms();
     renderRankings();
     renderHall();
     renderPass();
     fillCountrySelect($('#bCountry'), $('#bCountry').value);
     fillCountrySelect($('#wCountry'), $('#wCountry').value);
     if (tab === 'lounge') renderLounge();
+    if (tab === 'feed') renderFeed();
     if (lastReceipt) renderReceipt();
     tickCountdown();
   }
 
   // ---- tabs ----------------------------------------------------------------
   function setTab(name) {
-    if (['rankings', 'lounge', 'hall', 'pass'].indexOf(name) < 0) return;
+    if (['rankings', 'feed', 'lounge', 'hall', 'pass'].indexOf(name) < 0) return;
     tab = name;
     hideToast();
     $$('.tab').forEach(function (b) {
@@ -566,8 +1099,14 @@
       } else {
         renderLounge();
       }
+      renderRooms();
       loadChat();
       startChatPolling();
+    }
+    if (name === 'feed') {
+      if (!feed) $('#feedList').innerHTML = '<div class="chat-empty">' + esc(t('common.loading')) + '</div>';
+      renderFeed();
+      loadFeed();
     }
     if (name === 'hall') renderHall();
     if (name === 'pass') renderPass();
@@ -575,21 +1114,32 @@
   }
 
   // ---- sheets --------------------------------------------------------------
-  function openSheet(id) {
+  // Sheets can stack (e.g. the weekly-reset confirm opened on top of the operator console).
+  var sheetStack = [];
+  function openSheet(id, keepBelow) {
     var el = document.getElementById(id);
     if (!el) return;
-    if (openSheetId && openSheetId !== id) closeSheet(openSheetId);
+    if (!keepBelow) {
+      sheetStack.slice().forEach(function (sid) { if (sid !== id) closeSheet(sid); });
+    }
     hideToast();
-    lastFocus = document.activeElement;
+    if (!keepBelow || !sheetStack.length) lastFocus = document.activeElement;
     el.hidden = false;
+    if (sheetStack.indexOf(id) < 0) sheetStack.push(id);
+    el.style.zIndex = String(60 + (sheetStack.length - 1) * 4);
     openSheetId = id;
   }
   function closeSheet(id) {
     var el = document.getElementById(id);
     if (!el) return;
     el.hidden = true;
-    if (openSheetId === id) openSheetId = null;
-    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) { /* ignore */ } }
+    el.style.zIndex = '';
+    var idx = sheetStack.indexOf(id);
+    if (idx >= 0) sheetStack.splice(idx, 1);
+    if (openSheetId === id) openSheetId = sheetStack.length ? sheetStack[sheetStack.length - 1] : null;
+    if (!sheetStack.length && lastFocus && lastFocus.focus) {
+      try { lastFocus.focus(); } catch (e) { /* ignore */ }
+    }
   }
 
   // ---- boost flow ----------------------------------------------------------
@@ -619,22 +1169,39 @@
     $('#pvCountrySub').textContent = '';
     $('#pvVip').textContent = '';
     $('#pvOvertake').textContent = '';
+    var pr = $('#pvRoom');
+    if (pr) pr.textContent = '';
   }
 
-  function openBoost(prefillAmount) {
+  function renderBoostTarget() {
+    var el = $('#boostTarget');
+    if (!el) return;
+    if (!boostTarget) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = '<span class="bt-ico" aria-hidden="true">\u2197</span><span class="bt-text">' + esc(t('boost.overtakeTarget', { name: boostTarget.name, amount: formatMoney(boostTarget.amount) })) + '</span>';
+  }
+
+  function openBoost(prefillAmount, opts) {
     if (!state) return;
+    var o = opts || {};
     var v = state.viewer;
     var nick = v.nickname || identity.nickname || '';
-    var cc = v.country || identity.country || '';
+    var cc = o.country || v.country || identity.country || '';
     var motto = (v.mode !== 'spectator' ? (v.motto || '') : '') || identity.motto || '';
+    var handle = (v.mode !== 'spectator' ? (v.handle || '') : '') || identity.handle || '';
     fillCountrySelect($('#bCountry'), cc);
     $('#bCountry').value = cc || '';
     $('#bNick').value = nick;
     $('#bMotto').value = motto;
+    $('#bHandle').value = handle;
     hideError('#boostError');
     resetPreviewPanel();
+    boostTarget = o.targetName ? { name: o.targetName, amount: o.targetAmount || 0 } : null;
+    renderBoostTarget();
 
     var amt = prefillAmount ? Number(prefillAmount) : (boostAmount || 100);
+    if (!amt || amt < MIN_AMOUNT) amt = MIN_AMOUNT;
+    if (amt > MAX_AMOUNT) amt = MAX_AMOUNT;
     if (TIERS.indexOf(amt) >= 0) {
       setTier(amt, false);
     } else {
@@ -658,13 +1225,13 @@
     var amt = boostAmount;
     hideError('#boostError');
     var lbl = $('#boostPayLabel');
-    lbl.textContent = amt >= 10 && amt <= 100000
+    lbl.textContent = amt >= MIN_AMOUNT && amt <= MAX_AMOUNT
       ? t('boost.payButton', { amount: formatMoney(amt) })
       : t('boost.payButton', { amount: '—' });
 
     var seq = ++previewSeq;
     clearTimeout(previewTimer);
-    if (!nick || nick.length < 2 || !cc || !amt || amt < 10 || amt > 100000) {
+    if (!nick || nick.length < 2 || !cc || !amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) {
       resetPreviewPanel();
       return;
     }
@@ -712,6 +1279,16 @@
     } else {
       ot.textContent = t('boost.previewNoOvertake');
     }
+    var pr = $('#pvRoom');
+    if (pr) {
+      if (!p.room_country) {
+        pr.textContent = '';
+      } else {
+        var need = (state && state.open_threshold) || OPEN_THRESHOLD_DEFAULT;
+        var vars = { country: countryName(p.room_country), n: formatNumber(p.room_participants), need: formatNumber(need) };
+        pr.textContent = p.room_opens_now ? t('boost.previewRoomOpen', vars) : t('boost.previewRoomProgress', vars);
+      }
+    }
   }
 
   function submitBoost(ev) {
@@ -719,26 +1296,40 @@
     var nick = ($('#bNick').value || '').trim();
     var cc = $('#bCountry').value;
     var motto = ($('#bMotto').value || '').trim();
+    var handle = ($('#bHandle').value || '').trim();
     var amt = boostAmount;
     hideError('#boostError');
     if (!nick || nick.length < 2 || nick.length > 20) { showError('#boostError', t('boost.errorNickname')); return; }
     if (!cc) { showError('#boostError', t('boost.errorCountry')); return; }
-    if (!amt || amt < 10 || amt > 100000) { showError('#boostError', t('boost.errorAmount')); return; }
+    if (!amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) { showError('#boostError', t('boost.errorAmount')); return; }
     if (motto.length > 60) { showError('#boostError', t('boost.errorMotto')); return; }
+    if (handle && !/^@?[A-Za-z0-9_.]{2,30}$/.test(handle)) { showError('#boostError', t('boost.errorHandle')); return; }
+    if (handle && handle.charAt(0) !== '@') handle = '@' + handle;
 
     var btn = $('#boostPay');
     btn.disabled = true;
     api('/api/boost', {
       method: 'POST',
-      body: JSON.stringify({ client_id: clientId, nickname: nick, country: cc, motto: motto, amount: amt, demo: true })
+      body: JSON.stringify({ client_id: clientId, nickname: nick, country: cc, motto: motto, handle: handle, amount: amt, demo: true })
     }).then(function (res) {
       btn.disabled = false;
-      identity = { nickname: nick, country: cc, motto: motto };
+      identity = { nickname: nick, country: cc, motto: motto, handle: handle };
       storeSet('apex10_identity_v1', JSON.stringify(identity));
       state = res.state;
       clockOffset = new Date(state.server_time).getTime() - Date.now();
+      rooms = state.rooms || rooms;
+      boostTarget = null;
+      renderBoostTarget();
       renderAll();
       closeSheet('sheetBoost');
+      if (res.receipt) {
+        var rec = res.receipt;
+        if (rec.prev_rank != null && rec.rank < rec.prev_rank) {
+          celebrate(t('rank.overtakeSuccess', { from: rec.prev_rank, to: rec.rank }));
+        } else if (rec.prev_country_rank != null && rec.country_rank < rec.prev_country_rank) {
+          celebrate(t('rank.overtakeSuccessCountry', { from: rec.prev_country_rank, to: rec.country_rank }));
+        }
+      }
       openReceipt(res.receipt);
       if (tab === 'lounge') loadChat();
     }).catch(function (err) {
@@ -749,6 +1340,7 @@
         nickname_blocked: 'boost.errorNicknameBlocked',
         invalid_country: 'boost.errorCountry',
         invalid_motto: 'boost.errorMotto',
+        invalid_handle: 'boost.errorHandle',
         invalid_amount: 'boost.errorAmount',
         invalid_client_id: 'boost.errorClient'
       };
@@ -1078,11 +1670,11 @@
       });
   }
 
-  // ---- season reset (demo) -------------------------------------------------
+  // ---- season reset (operator console only) --------------------------------
   function doReset() {
     var btn = $('#resetConfirm');
     btn.disabled = true;
-    api('/api/season/reset', { method: 'POST', body: JSON.stringify({ confirm: true }) })
+    api('/api/season/reset', { method: 'POST', body: JSON.stringify({ confirm: true, pin: adminPin }) })
       .then(function (res) {
         btn.disabled = false;
         state = res.state;
@@ -1092,13 +1684,198 @@
         chat = null;
         lastChatCount = -1;
         closeSheet('sheetReset');
-        renderAll();
-        if (tab === 'lounge') loadChat();
-        showToast(t('hall.resetDone'));
+        return refreshState().then(function () {
+          if (tab === 'lounge') loadChat();
+          showToast(t('hall.resetDone'));
+          if (openSheetId === 'sheetAdmin') return refreshAdmin();
+        });
       })
-      .catch(function () {
+      .catch(function (err) {
         btn.disabled = false;
-        showToast(t('common.error'));
+        if (err && err.code === 'admin_required') {
+          adminPin = null;
+          closeSheet('sheetAdmin');
+          showToast(t('admin.pinError'));
+        } else {
+          showToast(t('common.error'));
+        }
+      });
+  }
+
+  // ---- operator console (DEMO PIN) -----------------------------------------
+  function formatPercent(x, digits) {
+    var d = digits == null ? 1 : digits;
+    try {
+      return new Intl.NumberFormat(fmtLocale(), { style: 'percent', minimumFractionDigits: d, maximumFractionDigits: d }).format(Number(x) || 0);
+    } catch (e) {
+      return (Math.round((Number(x) || 0) * 1000) / (10 * Math.pow(10, d - 1))).toFixed(d) + '%';
+    }
+  }
+
+  function openAdminPin() {
+    var inp = $('#adminPinInput');
+    if (inp) inp.value = '';
+    hideError('#adminPinError');
+    openSheet('sheetAdminPin');
+    setTimeout(function () {
+      try { if (inp) inp.focus(); } catch (e) { /* ignore */ }
+    }, 80);
+  }
+
+  function submitAdminPin(ev) {
+    ev.preventDefault();
+    var pin = ($('#adminPinInput').value || '').trim();
+    hideError('#adminPinError');
+    if (!/^\d{3,8}$/.test(pin)) { showError('#adminPinError', t('admin.pinError')); return; }
+    var btn = $('#adminPinSubmit');
+    btn.disabled = true;
+    api('/api/admin/stats', { method: 'POST', body: JSON.stringify({ pin: pin, client_id: clientId }) })
+      .then(function (data) {
+        btn.disabled = false;
+        adminPin = pin;
+        adminStats = data;
+        closeSheet('sheetAdminPin');
+        renderAdmin();
+        openSheet('sheetAdmin');
+        setTimeout(function () {
+          try { $('#sheetAdmin .x-btn').focus(); } catch (e) { /* ignore */ }
+        }, 80);
+      })
+      .catch(function (err) {
+        btn.disabled = false;
+        showError('#adminPinError', t(err && err.code === 'admin_required' ? 'admin.pinError' : 'common.error'));
+      });
+  }
+
+  function refreshAdmin() {
+    if (!adminPin) return Promise.resolve();
+    return api('/api/admin/stats', { method: 'POST', body: JSON.stringify({ pin: adminPin, client_id: clientId }) })
+      .then(function (d) { adminStats = d; renderAdmin(); })
+      .catch(function () { /* keep last view */ });
+  }
+
+  function renderAdmin() {
+    var body = $('#adminBody');
+    if (!body) return;
+    var s = adminStats;
+    if (!s) { body.innerHTML = '<div class="chat-empty">' + esc(t('common.loading')) + '</div>'; return; }
+    var html = '';
+
+    html += '<div class="adm-season"><span class="hall-label">' + esc(t('header.season', { season: pad2(s.season), week: pad2(s.week) })) + '</span>'
+      + '<span class="live-chip caps">' + esc(t('hall.live')) + '</span></div>';
+
+    html += '<div class="kpi-grid">'
+      + '<div class="kpi kpi-gmv"><span class="kpi-label caps">' + esc(t('admin.kpiGmv')) + '</span>'
+      + '<span class="kpi-val num" id="admGmv">' + esc(formatMoney(s.gmv)) + '</span>'
+      + '<span class="kpi-sub">' + esc(t('admin.gmvNote', { boosts: formatMoney(s.boost_total), golden: formatMoney(s.golden_total) })) + '</span></div>'
+      + '<div class="kpi"><span class="kpi-label caps">' + esc(t('admin.kpiFee')) + '</span><span class="kpi-val num">\u2212' + esc(formatMoney(s.fee)) + '</span></div>'
+      + '<div class="kpi kpi-net"><span class="kpi-label caps">' + esc(t('admin.kpiNet')) + '</span><span class="kpi-val num" id="admNet">' + esc(formatMoney(s.net)) + '</span></div>'
+      + '<div class="kpi"><span class="kpi-label caps">' + esc(t('admin.kpiPatrons')) + '</span><span class="kpi-val num" id="admPatrons">' + esc(formatNumber(s.patrons)) + '</span></div>'
+      + '<div class="kpi"><span class="kpi-label caps">' + esc(t('admin.kpiConversion')) + '</span><span class="kpi-val num" id="admConv">' + esc(formatPercent(s.conversion, 1)) + '</span>'
+      + '<span class="kpi-sub">' + esc(t('admin.conversionSub', { paid: formatNumber(s.patrons), visitors: formatNumber(s.visitors) })) + '</span></div>'
+      + '<div class="kpi"><span class="kpi-label caps">' + esc(t('admin.kpiArppu')) + '</span><span class="kpi-val num" id="admArppu">' + esc(formatMoney(s.arppu)) + '</span></div>'
+      + '</div>';
+    if (s.trial_patrons) {
+      html += '<p class="fine adm-trial">' + esc(t('admin.trialNote', { count: formatNumber(s.trial_patrons), amount: formatMoney(s.trial_total) })) + '</p>';
+    }
+
+    // Country revenue mix
+    html += '<div class="adm-section"><h4 class="adm-h"><span>' + esc(t('admin.countryTitle')) + '</span></h4><div class="adm-bars">';
+    var maxAmt = s.countries.length ? s.countries[0].amount : 1;
+    s.countries.slice(0, 6).forEach(function (c) {
+      html += '<div class="adm-bar-row">'
+        + '<span class="adm-bar-name"><span class="flag" aria-hidden="true">' + flagEmoji(c.code) + '</span>' + esc(countryName(c.code)) + '</span>'
+        + '<span class="adm-bar-track"><span class="adm-bar-fill" style="width:' + Math.max(4, Math.round((c.amount / maxAmt) * 100)) + '%"></span></span>'
+        + '<span class="adm-bar-val num">' + esc(formatPercent(c.share, 1)) + '</span>'
+        + '<span class="adm-bar-amt num">' + esc(formatMoney(c.amount)) + '</span>'
+        + '</div>';
+    });
+    html += '</div></div>';
+
+    // Moderation reports
+    html += '<div class="adm-section"><h4 class="adm-h"><span>' + esc(t('admin.reportsTitle')) + '</span><span class="adm-badge num">' + esc(formatNumber(s.open_reports)) + '</span></h4>';
+    if (!s.reports || !s.reports.length) {
+      html += '<p class="fine">' + esc(t('admin.reportsEmpty')) + '</p>';
+    } else {
+      html += '<div class="adm-reports">';
+      s.reports.slice(0, 8).forEach(function (r) {
+        var open = r.status === 'open';
+        var nickLower = String(r.message_nickname || '').toLowerCase();
+        var banned = (s.banned || []).some(function (b) { return String(b).toLowerCase() === nickLower; });
+        var reasonKey = r.reason === 'spam' ? 'admin.reasonSpam' : (r.reason === 'abuse' ? 'admin.reasonAbuse' : 'admin.reasonOther');
+        var roomTag = r.room === 'global' ? t('room.global') : (r.room === 'feed' ? t('nav.feed') : countryName(r.room || ''));
+        html += '<div class="adm-report' + (open ? ' is-open' : '') + '" data-report-row="' + esc(r.id) + '">'
+          + '<div class="ar-top"><span class="ar-name" dir="auto">' + esc(r.message_nickname) + '</span>'
+          + '<span class="ar-reason">' + esc(t(reasonKey)) + '</span>'
+          + '<span class="ar-room">' + esc(roomTag) + '</span>'
+          + '<span class="ar-status' + (open ? ' is-open' : '') + '">' + esc(t(open ? 'admin.statusOpen' : 'admin.statusResolved')) + '</span></div>'
+          + '<p class="ar-text" dir="auto">' + esc(r.message_text) + '</p>'
+          + (open ? '<div class="ar-actions">'
+            + '<button class="adm-btn adm-btn-danger" type="button" data-adm-delete="' + esc(r.id) + '">' + esc(t('admin.deleteMsg')) + '</button>'
+            + (banned
+              ? '<button class="adm-btn" type="button" data-adm-unban="' + esc(r.message_nickname) + '">' + esc(t('admin.unbanUser')) + '</button>'
+              : '<button class="adm-btn" type="button" data-adm-ban="' + esc(r.message_nickname) + '">' + esc(t('admin.banUser')) + '</button>')
+            + '</div>' : '')
+          + '</div>';
+      });
+      html += '</div>';
+    }
+    if (s.banned && s.banned.length) {
+      html += '<div class="adm-banned"><span class="fine">' + esc(t('admin.bannedTitle')) + '</span>'
+        + s.banned.map(function (b) {
+          return '<button class="adm-chip" type="button" data-adm-unban="' + esc(b) + '">' + esc(b) + ' \u00B7 ' + esc(t('admin.unbanUser')) + '</button>';
+        }).join('')
+        + '</div><p class="fine">' + esc(t('admin.banNote')) + '</p>';
+    }
+    html += '</div>';
+
+    // Weekly reset
+    html += '<div class="adm-section adm-reset"><h4 class="adm-h"><span>' + esc(t('admin.resetTitle')) + '</span></h4>'
+      + '<p class="fine">' + esc(t('admin.resetSub')) + '</p>'
+      + '<button class="btn-ghost adm-reset-btn" id="adminResetBtn" type="button">' + esc(t('hall.resetBtn')) + '</button>'
+      + '<p class="fine">' + esc(t('hall.resetNote')) + '</p></div>';
+
+    // Waitlist
+    html += '<div class="adm-section"><h4 class="adm-h"><span>' + esc(t('admin.waitlistTitle')) + '</span><span class="adm-badge num">' + esc(t('admin.waitlistCount', { count: formatNumber(s.waitlist_count) })) + '</span></h4>';
+    if (!s.waitlist_count || !s.waitlist || !s.waitlist.length) {
+      html += '<p class="fine">' + esc(t('admin.waitlistEmpty')) + '</p>';
+    } else {
+      html += '<div class="adm-wait">';
+      s.waitlist.slice().reverse().slice(0, 6).forEach(function (w) {
+        html += '<div class="adm-wait-row"><span class="aw-contact" dir="auto">' + esc(w.contact) + '</span>'
+          + '<span class="aw-meta"><span class="flag" aria-hidden="true">' + flagEmoji(w.country) + '</span> ' + esc(countryName(w.country))
+          + (w.note ? ' \u00B7 ' + esc(w.note) : '') + '</span></div>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+
+    html += '<p class="fine adm-foot">' + esc(t('pass.prodNote')) + '</p>';
+    body.innerHTML = html;
+  }
+
+  function adminAction(path, payload, toastKey, btn, vars) {
+    if (!adminPin) return;
+    if (btn) btn.disabled = true;
+    payload.pin = adminPin;
+    payload.client_id = clientId;
+    api(path, { method: 'POST', body: JSON.stringify(payload) })
+      .then(function (data) {
+        adminStats = data;
+        renderAdmin();
+        showToast(t(toastKey, vars || {}));
+        if (tab === 'lounge') loadChat();
+        if (tab === 'feed') loadFeed();
+      })
+      .catch(function (err) {
+        if (btn) btn.disabled = false;
+        if (err && err.code === 'admin_required') {
+          adminPin = null;
+          closeSheet('sheetAdmin');
+          showToast(t('admin.pinError'));
+        } else {
+          showToast(t('common.error'));
+        }
       });
   }
 
@@ -1150,8 +1927,65 @@
 
     $('#boostCta').addEventListener('click', function () { openBoost(); });
     $('#lockBtn').addEventListener('click', function () {
-      if (!state) return;
-      openBoost(state.viewer.entry_amount);
+      if (!chat || !chat.room) return;
+      var rm = chat.room;
+      openBoost(rm.entry_amount, { country: rm.code || null });
+    });
+    $('#roomBar').addEventListener('click', function (e) {
+      var chip = e.target.closest('[data-room]');
+      if (!chip) return;
+      selectRoom(chip.getAttribute('data-room'));
+    });
+    $('#goldenToggle').addEventListener('click', function () { setGolden(!goldenOn); });
+    $('#trialBtn').addEventListener('click', runTrial);
+
+    // Social feed
+    $('#feedPostBtn').addEventListener('click', submitFeed);
+    $('#feedPhoto').addEventListener('change', handleFeedPhoto);
+    $('#feedPhotoRemove').addEventListener('click', clearFeedPhoto);
+    $('#feedFilters').addEventListener('click', function (e) {
+      var chip = e.target.closest('[data-feed-filter]');
+      if (!chip) return;
+      feedFilter = chip.getAttribute('data-feed-filter');
+      renderFeed();
+    });
+    $('#feedList').addEventListener('click', function (e) {
+      var like = e.target.closest('[data-feed-like]');
+      if (like) {
+        feedAction('/api/feed/like', { client_id: clientId, post_id: like.getAttribute('data-feed-like') }, null, like);
+        return;
+      }
+      var greet = e.target.closest('[data-feed-greet]');
+      if (greet) {
+        var gp = feedPostById(greet.getAttribute('data-feed-greet'));
+        if (gp) showToast(t('feed.greetSent', { name: gp.nickname }));
+        return;
+      }
+      var del = e.target.closest('[data-feed-del]');
+      if (del) {
+        feedAction('/api/feed/delete', { client_id: clientId, post_id: del.getAttribute('data-feed-del') }, 'feed.deleted', del);
+        return;
+      }
+      var rep = e.target.closest('[data-feed-rep]');
+      if (rep) {
+        api('/api/feed/report', { method: 'POST', body: JSON.stringify({ client_id: clientId, post_id: rep.getAttribute('data-feed-rep'), reason: 'other' }) })
+          .then(function () { showToast(t('lounge.reported')); })
+          .catch(function (err) { showToast(t(err && err.code === 'already_reported' ? 'lounge.alreadyReported' : 'common.error')); });
+      }
+    });
+    $('#rlInvite').addEventListener('click', copyInvite);
+    $('#rlJoin').addEventListener('click', function () {
+      if (!chat || !chat.room || !chat.room.code) return;
+      openBoost(10, { country: chat.room.code });
+    });
+    $('#rankBody').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-overtake]');
+      if (!btn) return;
+      openBoost(Number(btn.getAttribute('data-overtake')), {
+        country: btn.getAttribute('data-overtake-country'),
+        targetName: btn.getAttribute('data-overtake-name'),
+        targetAmount: Number(btn.getAttribute('data-overtake-amount'))
+      });
     });
     $('#boostForm').addEventListener('submit', submitBoost);
     $('#bNick').addEventListener('input', updatePreview);
@@ -1180,8 +2014,33 @@
     });
     $('#rcClose').addEventListener('click', function () { closeSheet('sheetReceipt'); });
 
-    $('#resetBtn').addEventListener('click', function () { openSheet('sheetReset'); });
     $('#resetConfirm').addEventListener('click', doReset);
+
+    // Operator console (DEMO PIN) — reachable only from the restrained link in Pass.
+    $('#adminLink').addEventListener('click', openAdminPin);
+    $('#adminPinForm').addEventListener('submit', submitAdminPin);
+    $('#adminBody').addEventListener('click', function (e) {
+      var del = e.target.closest('[data-adm-delete]');
+      if (del) {
+        adminAction('/api/admin/report', { report_id: del.getAttribute('data-adm-delete'), action: 'delete' }, 'admin.deleted', del);
+        return;
+      }
+      var ban = e.target.closest('[data-adm-ban]');
+      if (ban) {
+        var nb = ban.getAttribute('data-adm-ban');
+        adminAction('/api/admin/user', { nickname: nb, action: 'ban' }, 'admin.banned', ban, { name: nb });
+        return;
+      }
+      var unb = e.target.closest('[data-adm-unban]');
+      if (unb) {
+        var nu = unb.getAttribute('data-adm-unban');
+        adminAction('/api/admin/user', { nickname: nu, action: 'unban' }, 'admin.unbanned', unb, { name: nu });
+        return;
+      }
+      if (e.target.closest('#adminResetBtn')) {
+        openSheet('sheetReset', true);
+      }
+    });
 
     $('#hallList').addEventListener('click', function (e) {
       var btn = e.target.closest('[data-hall-toggle]');
@@ -1266,16 +2125,30 @@
         identity = {
           nickname: String(id.nickname || ''),
           country: String(id.country || ''),
-          motto: String(id.motto || '')
+          motto: String(id.motto || ''),
+          handle: String(id.handle || '')
         };
       }
     } catch (e) { /* ignore */ }
+  }
+
+  function readDeepLinkRoom() {
+    var raw = '';
+    try {
+      var qs = new URLSearchParams(window.location.search || '');
+      raw = (qs.get('room') || '').trim();
+    } catch (e) { raw = ''; }
+    if (!raw) return null;
+    if (raw.toLowerCase() === 'global') return 'global';
+    if (/^[A-Za-z]{2}$/.test(raw)) return raw.toUpperCase();
+    return null;
   }
 
   function init() {
     initClientId();
     lang = detectLang();
     langDef = langInfo(lang);
+    pendingRoom = readDeepLinkRoom();
     applyStaticI18n();
     bindEvents();
     refreshState().catch(function () { showToast(t('common.networkError')); });
@@ -1296,6 +2169,13 @@
     get state() { return state; },
     get receipt() { return lastReceipt; },
     get copied() { return lastCopiedText; },
+    get room() { return room; },
+    get rooms() { return rooms; },
+    get chat() { return chat; },
+    get feed() { return feed; },
+    get golden() { return goldenOn; },
+    get admin() { return adminStats; },
+    get adminUnlocked() { return !!adminPin; },
     resolveLang: resolveLang,
     setLanguage: setLanguage,
     t: t
