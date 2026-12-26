@@ -33,7 +33,7 @@ window.CROWNRANK_CONFIG = {
     '5000': '',
     golden_message: { price_id: '', amount_usd: 5 }
   },
-  contactEmail: 'support@example.com',
+  contactEmail: 'tagigita12@gmail.com',
   legalLinks: {
     terms: './legal.html#terms',
     privacy: './legal.html#privacy',
