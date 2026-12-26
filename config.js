@@ -25,7 +25,7 @@ window.CROWNRANK_CONFIG = {
   paddlePriceMap: {            // Paddle 카탈로그 price id (pri_...) · $1 가격은 미사용(무료 체험만 $1)
     '5': '',
     '10': '',
-    '25': '',                  // Paddle에 $25 price 생성 후 입력
+    '25': 'pri_01mar863nqy2wed5sm7gg5vcdj', // Paddle Live $25 one-time price (created 2026-12-26)
     '50': '',
     '100': '',
     '500': '',
