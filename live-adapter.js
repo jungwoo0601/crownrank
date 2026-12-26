@@ -1341,8 +1341,8 @@
   function handleWaitlist(body) {
     return ensureSession().then(function () {
       var contact = String(body.contact || '').trim();
-      if (!contact || contact.length > 120 || (!EMAIL_RE.test(contact) && !HANDLE_RE.test(contact))) {
-        fail(400, 'invalid_contact', 'enter a valid email or @handle');
+      if (!contact || contact.length > 120 || !EMAIL_RE.test(contact)) {
+        fail(400, 'invalid_contact', 'enter a valid email address');
       }
       var cc = String(body.country || '').trim().toUpperCase();
       if (!cc || !COUNTRY_RE.test(cc)) fail(400, 'invalid_country', 'invalid country');

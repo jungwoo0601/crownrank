@@ -326,7 +326,7 @@
     return filterProfanity(cleanSingleLine(value, MOTTO_MAX, 'motto', 0)).text;
   }
 
-  // Optional social handle shown on the King's Spotlight banner (#1 patron).
+  // Legacy optional @handle field (kept only for API compatibility; never displayed on the site).
   function validateHandle(value) {
     if (value == null) return null;
     if (typeof value !== 'string') fail(400, 'invalid_handle', 'handle must be a string');
@@ -376,8 +376,8 @@
     if (typeof value !== 'string') fail(400, 'invalid_contact', 'contact is required');
     var contact = value.trim();
     if (contact.length > 120) fail(400, 'invalid_contact', 'contact is too long');
-    if (EMAIL_RE.test(contact) || HANDLE_RE.test(contact)) return contact;
-    fail(400, 'invalid_contact', 'enter a valid email or @handle');
+    if (EMAIL_RE.test(contact)) return contact;
+    fail(400, 'invalid_contact', 'enter a valid email address');
   }
 
   // ---- ranking helpers (pure) ---------------------------------------------

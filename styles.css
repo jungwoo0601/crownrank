@@ -1034,7 +1034,7 @@ select { appearance: none; -webkit-appearance: none; padding-inline-end: 34px; t
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* --------------------------------------------------------------------------
-   v2 · King's Spotlight banner
+   v2 · Weekly Champion Trophy (cosmetic #1 crown badge)
    -------------------------------------------------------------------------- */
 .spotlight {
   position: relative;

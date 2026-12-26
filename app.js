@@ -288,14 +288,14 @@
     pt: 'PT', ru: 'RU', ar: 'AE', hi: 'IN', th: 'TH', vi: 'VN', tr: 'TR', id: 'ID'
   };
 
-  // ---- King's Spotlight · #1 patron billboard ------------------------------
+  // ---- Weekly Champion Trophy · cosmetic crown badge for the week's #1 ------
+  // Shows only the champion's display nickname, country flag, crown badge and score.
   function renderSpotlight() {
     var el = $('#spotlight');
     if (!el) return;
     var top = state && state.individuals && state.individuals.length ? state.individuals[0] : null;
     if (!top || top.rank !== 1) { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
-    var motto = top.motto || t('spotlight.defaultMotto');
     var isYou = !!top.is_you;
     el.className = 'spotlight' + (isYou ? ' is-you' : '');
     el.innerHTML = '<span class="sp-glow" aria-hidden="true"></span>'
@@ -308,9 +308,7 @@
       + '<span class="sp-flag" aria-hidden="true">' + flagEmoji(top.country) + '</span>'
       + '<span class="sp-country">' + esc(countryName(top.country)) + '</span>'
       + '</div>'
-      + '<p class="sp-motto" dir="auto">\u201C' + esc(motto) + '\u201D</p>'
       + '<div class="sp-foot">'
-      + (top.handle ? '<span class="sp-handle" dir="auto">' + esc(top.handle) + '</span>' : '')
       + '<span class="sp-perk">' + esc(t('spotlight.perk')) + '</span>'
       + '</div>';
   }
@@ -373,7 +371,7 @@
         trialUsed = true;
         storeSet('apex10_trial_v1', '1');
         var rec = res.receipt || {};
-        identity = { nickname: rec.nickname || trialNickname(), country: rec.country || trialCountry(), motto: '', handle: '' };
+        identity = { nickname: rec.nickname || trialNickname(), country: rec.country || trialCountry(), motto: '' };
         storeSet('apex10_identity_v1', JSON.stringify(identity));
         state = res.state;
         clockOffset = new Date(state.server_time).getTime() - Date.now();
@@ -1188,12 +1186,10 @@
     var nick = v.nickname || identity.nickname || '';
     var cc = o.country || v.country || identity.country || '';
     var motto = (v.mode !== 'spectator' ? (v.motto || '') : '') || identity.motto || '';
-    var handle = (v.mode !== 'spectator' ? (v.handle || '') : '') || identity.handle || '';
     fillCountrySelect($('#bCountry'), cc);
     $('#bCountry').value = cc || '';
     $('#bNick').value = nick;
     $('#bMotto').value = motto;
-    $('#bHandle').value = handle;
     hideError('#boostError');
     resetPreviewPanel();
     boostTarget = o.targetName ? { name: o.targetName, amount: o.targetAmount || 0 } : null;
@@ -1296,24 +1292,21 @@
     var nick = ($('#bNick').value || '').trim();
     var cc = $('#bCountry').value;
     var motto = ($('#bMotto').value || '').trim();
-    var handle = ($('#bHandle').value || '').trim();
     var amt = boostAmount;
     hideError('#boostError');
     if (!nick || nick.length < 2 || nick.length > 20) { showError('#boostError', t('boost.errorNickname')); return; }
     if (!cc) { showError('#boostError', t('boost.errorCountry')); return; }
     if (!amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) { showError('#boostError', t('boost.errorAmount')); return; }
     if (motto.length > 60) { showError('#boostError', t('boost.errorMotto')); return; }
-    if (handle && !/^@?[A-Za-z0-9_.]{2,30}$/.test(handle)) { showError('#boostError', t('boost.errorHandle')); return; }
-    if (handle && handle.charAt(0) !== '@') handle = '@' + handle;
 
     var btn = $('#boostPay');
     btn.disabled = true;
     api('/api/boost', {
       method: 'POST',
-      body: JSON.stringify({ client_id: clientId, nickname: nick, country: cc, motto: motto, handle: handle, amount: amt, demo: true })
+      body: JSON.stringify({ client_id: clientId, nickname: nick, country: cc, motto: motto, amount: amt, demo: true })
     }).then(function (res) {
       btn.disabled = false;
-      identity = { nickname: nick, country: cc, motto: motto, handle: handle };
+      identity = { nickname: nick, country: cc, motto: motto };
       storeSet('apex10_identity_v1', JSON.stringify(identity));
       state = res.state;
       clockOffset = new Date(state.server_time).getTime() - Date.now();
@@ -1340,7 +1333,6 @@
         nickname_blocked: 'boost.errorNicknameBlocked',
         invalid_country: 'boost.errorCountry',
         invalid_motto: 'boost.errorMotto',
-        invalid_handle: 'boost.errorHandle',
         invalid_amount: 'boost.errorAmount',
         invalid_client_id: 'boost.errorClient'
       };
@@ -2125,8 +2117,7 @@
         identity = {
           nickname: String(id.nickname || ''),
           country: String(id.country || ''),
-          motto: String(id.motto || ''),
-          handle: String(id.handle || '')
+          motto: String(id.motto || '')
         };
       }
     } catch (e) { /* ignore */ }
