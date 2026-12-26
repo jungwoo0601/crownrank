@@ -11,8 +11,8 @@
   var PACKS = I18N.packs;
   var FALLBACK = I18N.fallback || 'en';
 
-  var TIERS = [1, 5, 10, 50, 100, 500, 1000, 5000];
-  var MIN_AMOUNT = 1;
+  var TIERS = [5, 10, 25, 50, 100, 500, 1000, 5000];
+  var MIN_AMOUNT = 5;
   var MAX_AMOUNT = 100000;
   var CHAT_POLL_MS = 5000;
   var OPEN_THRESHOLD_DEFAULT = 10;
@@ -265,8 +265,8 @@
     $('#edSeason').textContent = t('header.season', { season: pad2(state.season), week: pad2(state.week) });
   }
 
-  function tickCountdown() {
-    if (!state) return;
+  function countdownParts() {
+    if (!state) return null;
     var reset = new Date(state.reset_at).getTime();
     var now = Date.now() + clockOffset;
     var remain = Math.max(0, Math.floor((reset - now) / 1000));
@@ -274,9 +274,17 @@
     var h = Math.floor((remain % 86400) / 3600);
     var m = Math.floor((remain % 3600) / 60);
     var s = remain % 60;
+    return { remain: remain, days: pad2(d), clock: pad2(h) + ':' + pad2(m) + ':' + pad2(s) };
+  }
+  function tickCountdown() {
+    if (!state) return;
+    var p = countdownParts();
+    if (!p) return;
     var el = $('#countdown');
-    if (el) el.textContent = t('time.countdown', { days: pad2(d), clock: pad2(h) + ':' + pad2(m) + ':' + pad2(s) });
-    if (remain === 0 && !countdownReloading) {
+    if (el) el.textContent = t('time.countdown', { days: p.days, clock: p.clock });
+    var vs = $('#vsTimer');
+    if (vs) vs.textContent = '⏳ ' + t('time.countdown', { days: p.days, clock: p.clock });
+    if (p.remain === 0 && !countdownReloading) {
       countdownReloading = true;
       setTimeout(function () { countdownReloading = false; refreshState().catch(function () {}); }, 1500);
     }
@@ -287,6 +295,31 @@
     ko: 'KR', en: 'US', ja: 'JP', 'zh-CN': 'CN', 'zh-TW': 'TW', es: 'ES', fr: 'FR', de: 'DE', it: 'IT',
     pt: 'PT', ru: 'RU', ar: 'AE', hi: 'IN', th: 'TH', vi: 'VN', tr: 'TR', id: 'ID'
   };
+
+  // ---- cosmetic tier badges & weekly streak --------------------------------
+  // Purely in-app game cosmetics (no ads, no promotion): Bronze $5+, Silver $25+,
+  // Gold $100+, Crown $500+ of this week's total.
+  var BADGE_KEYS = { bronze: 'badge.bronze', silver: 'badge.silver', gold: 'badge.gold', crown: 'badge.crown' };
+  var BADGE_ICONS = { bronze: '\uD83E\uDD49', silver: '\uD83E\uDD48', gold: '\uD83E\uDD47', crown: '\uD83D\uDC51' };
+  function badgeForAmount(total) {
+    var n = Number(total) || 0;
+    if (n >= 500) return 'crown';
+    if (n >= 100) return 'gold';
+    if (n >= 25) return 'silver';
+    if (n >= 5) return 'bronze';
+    return '';
+  }
+  function badgeChip(name) {
+    if (!name || !BADGE_KEYS[name]) return '';
+    return '<span class="tier-badge tb-' + name + '"><span class="tb-ico" aria-hidden="true">' + BADGE_ICONS[name] + '</span>' + esc(t(BADGE_KEYS[name])) + '</span>';
+  }
+  function streakText(v) {
+    if (!v || !state) return '';
+    var n = Number(v.streak_seasons) || 0;
+    if (v.mode !== 'spectator') return n > 0 ? t('boost.streakNow', { n: n }) : t('boost.streakStart');
+    if (n > 0 && Number(v.streak_last_season) === Number(state.season) - 1) return t('boost.streakContinue', { n: n + 1 });
+    return t('boost.streakStart');
+  }
 
   // ---- Weekly Champion Trophy · cosmetic crown badge for the week's #1 ------
   // Shows only the champion's display nickname, country flag, crown badge and score.
@@ -327,9 +360,19 @@
     var sum = Math.max(1, Number(a.amount) + Number(b.amount));
     var pa = Math.round((a.amount / sum) * 1000) / 10;
     var pb = Math.round((1000 - pa * 10)) / 10;
+    var gap = Math.max(0, Number(a.amount) - Number(b.amount));
+    var close = gap <= Math.max(50, Number(a.amount) * 0.3);
+    var cp = countdownParts();
+    var timer = cp ? '⏳ ' + t('time.countdown', { days: cp.days, clock: cp.clock }) : '';
     el.hidden = false;
+    el.className = 'vs' + (close ? ' is-close' : '');
     el.innerHTML = '<div class="vs-head"><span class="vs-title caps">' + esc(t('rank.vsTitle')) + '</span>'
-      + '<span class="vs-gap num" id="vsGap">' + esc(t('rank.vsGap', { amount: formatMoney(a.amount - b.amount) })) + '</span></div>'
+      + '<span class="vs-gap num" id="vsGap">' + esc(t('rank.vsGap', { amount: formatMoney(gap) })) + '</span></div>'
+      + '<div class="vs-meta">'
+      + '<span class="vs-timer num" id="vsTimer">' + esc(timer) + '</span>'
+      + (close ? '<span class="vs-race num" id="vsRace">' + esc(t('rank.raceClose', { amount: formatMoney(gap + 10) })) + '</span>' : '')
+      + '<button class="vs-share" id="vsShare" type="button">' + esc(t('share.btn')) + '</button>'
+      + '</div>'
       + '<div class="vs-row" dir="ltr">'
       + '<div class="vs-side vs-a"><span class="vs-pos">1</span><span class="vs-flag" aria-hidden="true">' + flagEmoji(a.code) + '</span>'
       + '<span class="vs-name">' + esc(countryName(a.code)) + '</span><span class="vs-amt num">' + esc(formatMoney(a.amount)) + '</span></div>'
@@ -339,6 +382,24 @@
       + '</div>'
       + '<div class="vs-track" dir="ltr"><span class="vs-fill vs-fill-a" style="width:' + pa + '%">' + esc(formatPercent(a.amount / sum, 0)) + '</span>'
       + '<span class="vs-fill vs-fill-b" style="width:' + pb + '%">' + esc(formatPercent(b.amount / sum, 0)) + '</span></div>';
+  }
+
+  // Close-race chip for the individual ranking (#1 vs #2 players)
+  function renderRaceLine() {
+    var el = $('#raceLine');
+    if (!el) return;
+    if (!state || seg !== 'individual' || !state.individuals || state.individuals.length < 2) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    var p1 = state.individuals[0];
+    var p2 = state.individuals[1];
+    var gap = Math.max(0, Number(p1.amount) - Number(p2.amount));
+    if (gap > Math.max(50, Number(p1.amount) * 0.3)) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    el.className = 'race-line is-close';
+    el.textContent = t('rank.raceClose', { amount: formatMoney(gap + 10) });
   }
 
   // ---- First-visit free $1 cheer trial -------------------------------------
@@ -461,6 +522,7 @@
     if (!state) return;
     renderSpotlight();
     renderVsBar();
+    renderRaceLine();
     renderTrialBar();
     $$('.seg-btn').forEach(function (b) {
       var on = b.getAttribute('data-seg') === seg;
@@ -774,6 +836,7 @@
         if (btn) btn.disabled = false;
         if (err && err.code === 'image_too_large') showError('#feedError', t('feed.imageTooBig'));
         else if (err && err.code === 'invalid_post') showError('#feedError', t('feed.errorEmpty'));
+        else if (err && err.code === 'link_not_allowed') showError('#feedError', t('common.linkNotAllowed'));
         else if (err && err.code === 'banned') showToast(t('lounge.bannedError'));
         else showError('#feedError', t('common.error'));
       });
@@ -947,6 +1010,8 @@
           showToast(t('lounge.errorLong'));
         } else if (err.code === 'spam_detected') {
           showToast(t('lounge.errorSpam'));
+        } else if (err.code === 'link_not_allowed') {
+          showToast(t('common.linkNotAllowed'));
         } else {
           showToast(t('lounge.sendError'));
         }
@@ -1021,9 +1086,11 @@
     var status = $('#profileStatus');
     var detail = $('#profileDetail');
     status.classList.remove('is-vip');
+    var streakN = Number(v.streak_seasons) || 0;
+    var streakChip = '<span class="profile-streak">' + esc(streakN > 0 ? t('pass.profileStreak', { n: streakN }) : t('pass.profileStreakZero')) + '</span>';
     if (v.mode === 'spectator') {
       status.textContent = t('pass.profileSpectator');
-      detail.innerHTML = '';
+      detail.innerHTML = streakChip;
     } else {
       if (v.mode === 'vip') {
         status.textContent = t('pass.profileVip', { rank: v.rank });
@@ -1031,10 +1098,14 @@
       } else {
         status.textContent = t('pass.profileParticipant', { rank: v.rank });
       }
+      var badgeName = badgeForAmount(v.amount);
       detail.innerHTML = '<span>' + esc(t('pass.profileNick', { name: v.nickname })) + '</span>'
         + '<span>' + esc(t('pass.profileCountry', { country: countryName(v.country) })) + '</span>'
-        + '<span>' + esc(t('pass.profileAmount', { amount: formatMoney(v.amount) })) + '</span>';
+        + '<span>' + esc(t('pass.profileAmount', { amount: formatMoney(v.amount) })) + '</span>'
+        + (badgeName ? '<span class="profile-badge">' + badgeChip(badgeName) + '</span>' : '')
+        + streakChip;
     }
+    renderSeasonCard();
     if (lastWaitlist) {
       var ws = $('#waitlistSuccess');
       ws.hidden = false;
@@ -1169,6 +1240,48 @@
     $('#pvOvertake').textContent = '';
     var pr = $('#pvRoom');
     if (pr) pr.textContent = '';
+    var pj = $('#pvJump');
+    if (pj) { pj.textContent = ''; pj.className = 'pv-jump num'; }
+    var pb = $('#pvBadge');
+    if (pb) { pb.hidden = true; pb.innerHTML = ''; }
+    var ps = $('#pvStreak');
+    if (ps) ps.textContent = streakText(state && state.viewer);
+  }
+
+  var tierEstSeq = 0;
+  var tierEstTimer = null;
+  function paintTierEstimates(list) {
+    var map = {};
+    (list || []).forEach(function (e) { map[Number(e.amount)] = e; });
+    $$('#tiers .tier').forEach(function (b) {
+      var amt = Number(b.getAttribute('data-amount'));
+      var j = b.querySelector('.tier-jump');
+      if (!j) return;
+      var e = map[amt];
+      if (!e) { j.textContent = ''; j.classList.remove('is-up'); return; }
+      var delta = Number(e.delta) || 0;
+      if (delta > 0) { j.textContent = '+' + delta; j.classList.add('is-up'); }
+      else { j.textContent = '#' + e.rank; j.classList.remove('is-up'); }
+    });
+  }
+  function loadTierEstimates() {
+    clearTimeout(tierEstTimer);
+    tierEstTimer = setTimeout(function () {
+      if (!state) return;
+      var nick = ($('#bNick').value || '').trim();
+      var cc = $('#bCountry').value;
+      if (!cc) { paintTierEstimates(null); return; }
+      var seq = ++tierEstSeq;
+      api('/api/boost/estimates', {
+        method: 'POST',
+        body: JSON.stringify({ client_id: clientId, nickname: nick, country: cc, amounts: TIERS })
+      }).then(function (res) {
+        if (seq !== tierEstSeq) return;
+        paintTierEstimates(res.estimates || []);
+      }).catch(function () {
+        if (seq === tierEstSeq) paintTierEstimates(null);
+      });
+    }, 120);
   }
 
   function renderBoostTarget() {
@@ -1205,6 +1318,7 @@
       setCustom(amt, false);
     }
     updatePreview();
+    loadTierEstimates();
     openSheet('sheetBoost');
     setTimeout(function () {
       try {
@@ -1227,6 +1341,7 @@
 
     var seq = ++previewSeq;
     clearTimeout(previewTimer);
+    loadTierEstimates();
     if (!nick || nick.length < 2 || !cc || !amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) {
       resetPreviewPanel();
       return;
@@ -1246,7 +1361,8 @@
           nickname_blocked: 'boost.errorNicknameBlocked',
           invalid_country: 'boost.errorCountry',
           invalid_amount: 'boost.errorAmount',
-          invalid_client_id: 'boost.errorClient'
+          invalid_client_id: 'boost.errorClient',
+          link_not_allowed: 'common.linkNotAllowed'
         };
         if (map[err.code]) showError('#boostError', t(map[err.code]));
       });
@@ -1261,6 +1377,28 @@
     $('#pvCountry').textContent = '#' + p.country_rank;
     $('#pvCountrySub').textContent = (p.prev_country_rank && p.prev_country_rank !== p.country_rank)
       ? ('#' + p.prev_country_rank + ' → #' + p.country_rank) : '';
+    var pj = $('#pvJump');
+    if (pj) {
+      var delta = (p.prev_rank != null && p.prev_rank > p.rank) ? (p.prev_rank - p.rank) : 0;
+      pj.textContent = delta > 0
+        ? t('boost.jumpUp', { n: delta, rank: p.rank })
+        : (p.is_new ? t('boost.jumpNew', { rank: p.rank }) : t('boost.jumpStay', { rank: p.rank }));
+      pj.className = 'pv-jump num' + (delta > 0 ? ' is-up' : '');
+    }
+    var pb = $('#pvBadge');
+    if (pb) {
+      var bg = badgeForAmount(p.new_total_amount != null ? p.new_total_amount : p.amount);
+      if (bg) {
+        var pieces = t('boost.badgeLabel', { badge: '|B|' }).split('|B|');
+        pb.innerHTML = '<span class="pv-badge-label">' + esc(pieces[0] || '') + badgeChip(bg) + esc(pieces[1] || '') + '</span>';
+        pb.hidden = false;
+      } else {
+        pb.hidden = true;
+        pb.innerHTML = '';
+      }
+    }
+    var ps = $('#pvStreak');
+    if (ps) ps.textContent = streakText(state && state.viewer);
     var vip = $('#pvVip');
     if (p.is_vip) {
       vip.textContent = p.vip_unlocked_now ? t('boost.previewVipUnlock') : t('boost.previewVipKeep');
@@ -1334,7 +1472,8 @@
         invalid_country: 'boost.errorCountry',
         invalid_motto: 'boost.errorMotto',
         invalid_amount: 'boost.errorAmount',
-        invalid_client_id: 'boost.errorClient'
+        invalid_client_id: 'boost.errorClient',
+        link_not_allowed: 'common.linkNotAllowed'
       };
       showError('#boostError', t(map[err.code] || 'common.error'));
     });
@@ -1381,12 +1520,88 @@
   function shareTextFor(r) {
     if (!r) return '';
     var key = r.is_vip ? 'receipt.shareTextVip' : 'receipt.shareText';
+    var bg = badgeForAmount(r.total_amount != null ? r.total_amount : r.amount);
     return t(key, {
       rank: r.rank,
       country: countryName(r.country),
       countryRank: r.country_rank,
-      amount: formatMoney(r.amount)
+      amount: formatMoney(r.amount),
+      badge: bg ? t(BADGE_KEYS[bg]) : '',
+      url: siteUrl()
     });
+  }
+
+  function siteUrl() {
+    try {
+      var p = window.location.pathname || '/';
+      if (/\/index\.html$/.test(p)) p = p.replace(/index\.html$/, '');
+      else if (!/\/$/.test(p)) p = p.replace(/\/[^/]*$/, '/');
+      if (!p) p = '/';
+      return window.location.origin + p;
+    } catch (e) { return ''; }
+  }
+
+  function challengeText() {
+    var url = siteUrl();
+    var cs = state && state.countries;
+    if (cs && cs.length >= 2) {
+      return t('share.challenge', {
+        country: countryName(cs[0].code),
+        country2: countryName(cs[1].code),
+        gap: formatMoney(Math.max(0, Number(cs[0].amount) - Number(cs[1].amount))),
+        url: url
+      });
+    }
+    return t('share.fallback', { url: url });
+  }
+
+  // One-tap Share / Copy Challenge: navigator.share when available, clipboard fallback.
+  function runShare(text, okKey) {
+    lastCopiedText = text;
+    window.__apexLastCopied = text;
+    function copied() { showToast(t(okKey || 'share.copied')); }
+    function failed() { showToast(t('share.failed')); }
+    try {
+      if (navigator.share && typeof navigator.share === 'function') {
+        return Promise.resolve(navigator.share({ text: text })).then(function () { showToast(t('share.shared')); })
+          .catch(function (err) {
+            if (err && err.name === 'AbortError') return;
+            return copyText(text).then(copied).catch(failed);
+          });
+      }
+    } catch (e) { /* fall through to clipboard copy */ }
+    return copyText(text).then(copied).catch(failed);
+  }
+
+  function renderSeasonCard() {
+    var el = $('#seasonCardBody');
+    if (!el || !state) return;
+    var v = state.viewer;
+    var joined = v.mode !== 'spectator';
+    var total = joined ? Number(v.amount) || 0 : 0;
+    var streakN = Number(v.streak_seasons) || 0;
+    var rankTxt = joined ? '#' + v.rank : '\u2014';
+    var html = '<div class="sc-grid">'
+      + '<div class="sc-cell"><span class="sc-label caps">' + esc(t('pass.seasonRank')) + '</span><span class="sc-val num">' + esc(rankTxt) + '</span></div>'
+      + '<div class="sc-cell"><span class="sc-label caps">' + esc(t('pass.seasonPoints')) + '</span><span class="sc-val num">' + esc(formatMoney(total)) + '</span></div>'
+      + '<div class="sc-cell"><span class="sc-label caps">' + esc(t('pass.seasonStreak')) + '</span><span class="sc-val num">' + esc(formatNumber(streakN)) + '</span></div>'
+      + '</div>';
+    var earned = badgeForAmount(total);
+    var order = ['bronze', 'silver', 'gold', 'crown'];
+    var thresholds = { bronze: 5, silver: 25, gold: 100, crown: 500 };
+    html += '<div class="sc-badges-title caps">' + esc(t('pass.seasonBadges')) + '</div><div class="sc-badges">';
+    order.forEach(function (name) {
+      var on = !!earned && order.indexOf(earned) >= order.indexOf(name);
+      html += '<span class="sc-badge tb-' + name + (on ? ' is-earned' : ' is-locked') + '" title="' + esc(on ? t(BADGE_KEYS[name]) : t('pass.seasonLocked', { amount: formatMoney(thresholds[name]) })) + '">'
+        + '<span class="tb-ico" aria-hidden="true">' + BADGE_ICONS[name] + '</span>'
+        + '<span class="sc-badge-name">' + esc(t(BADGE_KEYS[name])) + '</span>'
+        + '</span>';
+    });
+    html += '</div>';
+    if (!joined) {
+      html += '<button class="btn-gold btn-small sc-cta" id="seasonBoostBtn" type="button">' + esc(t('rank.boostCta')) + '</button>';
+    }
+    el.innerHTML = html;
   }
 
   function legacyCopy(text) {
@@ -1918,6 +2133,12 @@
     });
 
     $('#boostCta').addEventListener('click', function () { openBoost(); });
+    $('#panel-rankings').addEventListener('click', function (e) {
+      if (e.target.closest('#vsShare')) { e.preventDefault(); runShare(challengeText(), 'share.copied'); }
+    });
+    $('#seasonCard').addEventListener('click', function (e) {
+      if (e.target.closest('#seasonBoostBtn')) openBoost();
+    });
     $('#lockBtn').addEventListener('click', function () {
       if (!chat || !chat.room) return;
       var rm = chat.room;
@@ -1992,11 +2213,7 @@
 
     $('#rcCopy').addEventListener('click', function () {
       if (!lastReceipt) return;
-      var text = shareTextFor(lastReceipt);
-      lastCopiedText = text;
-      window.__apexLastCopied = text;
-      copyText(text).then(function () { showToast(t('receipt.copied')); })
-        .catch(function () { showToast(t('receipt.copyFailed')); });
+      runShare(shareTextFor(lastReceipt), 'receipt.copied');
     });
     $('#rcPng').addEventListener('click', function () {
       if (!lastReceipt) return;

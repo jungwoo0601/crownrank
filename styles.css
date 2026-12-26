@@ -1878,3 +1878,90 @@ select { appearance: none; -webkit-appearance: none; padding-inline-end: 34px; t
   *, *::before, *::after { animation-duration: 0.001s !important; transition-duration: 0.001s !important; }
   .fx-layer { display: none !important; }
 }
+
+/* ==========================================================================
+   v3 · monetization, trust & momentum (Paddle-safe, no ad wording)
+   ========================================================================== */
+.tier {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; height: auto; min-height: 58px; padding: 5px 3px; line-height: 1.15;
+}
+.tier .tier-amt { font-family: var(--serif); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tier .tier-tag {
+  font-size: 7.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2);
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.tier .tier-tag-pop { color: #17130A; background: var(--gold-grad); border-radius: 999px; padding: 1px 6px; font-weight: 700; }
+.tier .tier-tag-best { color: var(--gold-hi); border: 1px solid rgba(226, 201, 146, 0.55); border-radius: 999px; padding: 0 5px; font-weight: 700; }
+.tier .tier-jump { font-size: 8.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; min-height: 10px; white-space: nowrap; }
+.tier .tier-jump.is-up { color: var(--gold-hi); font-weight: 700; }
+.tier-featured { border-color: rgba(200, 169, 107, 0.5); background: rgba(200, 169, 107, 0.07); }
+.tier-featured.is-active { border-color: var(--gold-hi); background: rgba(200, 169, 107, 0.2); }
+
+.pv-jump { font-size: 12px; font-weight: 700; color: var(--gold-hi); min-height: 16px; line-height: 1.35; }
+.pv-jump.is-up { color: #F3E4B5; }
+.pv-extras { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pv-badge-label { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 10px; color: var(--ink-2); }
+.pv-streak { font-size: 10px; color: var(--gold); line-height: 1.35; }
+
+.tier-badge {
+  display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.02em; border: 1px solid var(--line); white-space: nowrap;
+  font-family: var(--sans);
+}
+.tb-bronze { color: #E8B58A; border-color: rgba(232, 181, 138, 0.5); background: rgba(184, 115, 51, 0.18); }
+.tb-silver { color: #DCE0E6; border-color: rgba(220, 224, 230, 0.5); background: rgba(160, 168, 180, 0.18); }
+.tb-gold { color: #F4DB9C; border-color: rgba(244, 219, 156, 0.55); background: rgba(200, 169, 107, 0.2); }
+.tb-crown { color: #17130A; border-color: var(--gold-hi); background: var(--gold-grad); }
+.tb-ico { font-size: 10.5px; line-height: 1; }
+
+.profile-streak { font-size: 10.5px; color: var(--gold); }
+.profile-badge .tier-badge { margin-top: 2px; }
+
+.trust-strip {
+  list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+  border: 1px solid var(--line-soft); border-radius: 12px; background: rgba(27, 27, 31, 0.55);
+}
+.trust-strip li { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--ink); line-height: 1.35; }
+.trust-strip .ts-ico { color: var(--gold-hi); font-size: 10px; flex: 0 0 auto; }
+.trust-strip a { color: var(--gold-hi); text-decoration: underline; text-underline-offset: 2px; }
+
+.vs.is-close { border-color: rgba(226, 201, 146, 0.55); box-shadow: 0 0 0 1px rgba(226, 201, 146, 0.18), 0 0 18px rgba(226, 201, 146, 0.1); }
+.vs-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; }
+.vs-timer {
+  font-size: 10.5px; font-weight: 700; color: var(--gold-hi); padding: 2px 8px;
+  border: 1px solid rgba(226, 201, 146, 0.45); border-radius: 999px; background: rgba(200, 169, 107, 0.12);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.vs-race {
+  font-size: 10px; font-weight: 800; color: #17130A; padding: 2px 8px; border-radius: 999px;
+  background: var(--gold-grad); white-space: nowrap;
+}
+.vs-share {
+  margin-inline-start: auto; font-size: 9.5px; font-weight: 700; color: var(--gold-hi);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; min-height: 28px;
+  background: rgba(20, 20, 22, 0.6); white-space: nowrap;
+}
+.race-line {
+  align-self: flex-start; font-size: 11px; font-weight: 800; color: #17130A;
+  background: var(--gold-grad); padding: 4px 10px; border-radius: 999px;
+}
+.hero-summary { font-size: 11.5px; color: var(--gold-hi); text-align: center; letter-spacing: 0.01em; line-height: 1.4; padding: 2px 4px; }
+
+.season-card .season-body { display: flex; flex-direction: column; gap: 10px; }
+.sc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sc-cell {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  border: 1px solid var(--line-soft); border-radius: 12px; background: rgba(27, 27, 31, 0.6);
+}
+.sc-label { font-size: 8px; letter-spacing: 0.14em; color: var(--gold); }
+.sc-val { font-family: var(--serif); font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sc-badges-title { font-size: 8.5px; letter-spacing: 0.16em; color: var(--gold); }
+.sc-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.sc-badge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; font-size: 10px; font-weight: 700; border: 1px solid var(--line-soft); }
+.sc-badge.is-earned.tb-bronze { color: #E8B58A; border-color: rgba(232, 181, 138, 0.5); background: rgba(184, 115, 51, 0.18); }
+.sc-badge.is-earned.tb-silver { color: #DCE0E6; border-color: rgba(220, 224, 230, 0.5); background: rgba(160, 168, 180, 0.18); }
+.sc-badge.is-earned.tb-gold { color: #F4DB9C; border-color: rgba(244, 219, 156, 0.55); background: rgba(200, 169, 107, 0.2); }
+.sc-badge.is-earned.tb-crown { color: #17130A; border-color: var(--gold-hi); background: var(--gold-grad); }
+.sc-badge.is-locked { color: var(--ink-3); border-color: var(--line-soft); background: transparent; opacity: 0.55; }
+.sc-cta { align-self: flex-start; }

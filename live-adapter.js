@@ -28,7 +28,7 @@
 
   var VIP_SIZE = 10;
   var OPEN_THRESHOLD = 10;
-  var MIN_AMOUNT = 1;
+  var MIN_AMOUNT = 5;
   var MAX_AMOUNT = 100000;
   var ROOM_COUNTRIES = ['KR', 'JP', 'US', 'AE', 'CH', 'GB', 'FR', 'SG', 'DE', 'CA'];
   var COUNTRIES = window.APEX10_COUNTRIES || [];
@@ -37,6 +37,8 @@
   var COUNTRY_NAMES_EN = window.APEX10_COUNTRY_NAMES_EN || {};
 
   var NICKNAME_RE = /^[\p{L}\p{N}\p{M}_\-. ]+$/u;
+  var LINK_RE = /(https?:\/\/|www\.|\b[a-z0-9][a-z0-9-]{0,62}\.(?:com|net|org|io|me|ly|link|shop|store|xyz|gg|app|co|kr|jp|cn|uk|de|fr|info|biz|tv|to|cc)\b|t\.me\/|bit\.ly\/|tinyurl\.com\/|linktr\.ee\/)/i;
+  function containsLink(text) { return LINK_RE.test(String(text || '')); }
   var HANDLE_RE = /^@?[A-Za-z0-9_.]{2,30}$/;
   var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   var COUNTRY_RE = /^[A-Z]{2}$/;
@@ -526,6 +528,8 @@
       motto: ownEntry ? (ownEntry.motto || '') : '',
       handle: ownEntry ? (ownEntry.handle || '') : '',
       trial: !!(ownEntry && Number(ownEntry.trial_amount) > 0),
+      streak_seasons: 0,
+      streak_last_season: null,
       cutoff: cutoff,
       entry_amount: entryAmountFromCutoff(cutoff),
       blocked: blockedList()
@@ -858,13 +862,15 @@
 
   function validateBoostInput(body) {
     var nick = cleanLine(body.nickname, 20);
+    if (containsLink(nick)) fail(400, 'link_not_allowed', 'external links are not allowed');
     if (!nick || nick.length < 2 || !NICKNAME_RE.test(nick)) fail(400, 'invalid_nickname', 'invalid nickname');
     var cc = String(body.country || '').trim().toUpperCase();
     if (!cc || !COUNTRY_RE.test(cc) || (COUNTRIES.length && !COUNTRY_CODES[cc])) fail(400, 'invalid_country', 'invalid country');
     var amt = Number(body.amount);
-    if (!isFinite(amt) || Math.floor(amt) !== amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) fail(400, 'invalid_amount', 'amount must be 1 - 100000');
+    if (!isFinite(amt) || Math.floor(amt) !== amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) fail(400, 'invalid_amount', 'amount must be 5 - 100000');
     var motto = body.motto == null ? '' : cleanLine(body.motto, 61);
     if (motto.length > 60) fail(400, 'invalid_motto', 'message too long');
+    if (containsLink(motto)) fail(400, 'link_not_allowed', 'external links are not allowed');
     var handle = body.handle == null ? '' : cleanLine(body.handle, 31);
     if (handle) {
       if (!HANDLE_RE.test(handle)) fail(400, 'invalid_handle', 'invalid handle');
@@ -904,6 +910,29 @@
           var state = buildState(d);
           return { ok: true, projection: projectBoost(d, state, input.nickname, input.country, input.amount) };
         });
+      });
+    });
+  }
+
+  function handleEstimates(body) {
+    return ensureSession().then(function (s) {
+      var cc = String(body.country || '').trim().toUpperCase();
+      if (!cc || !COUNTRY_RE.test(cc)) fail(400, 'invalid_country', 'invalid country');
+      var nickRaw = cleanLine(body.nickname, 20);
+      var amounts = Array.isArray(body.amounts) ? body.amounts : [];
+      return loadLiveData().then(function (d) {
+        var state = buildState(d);
+        var nick = (nickRaw && nickRaw.length >= 2 && NICKNAME_RE.test(nickRaw) && !containsLink(nickRaw))
+          ? nickRaw : ((state.viewer && state.viewer.nickname) || 'Patron');
+        var out = [];
+        amounts.forEach(function (a) {
+          var amt = Number(a);
+          if (!isFinite(amt) || Math.floor(amt) !== amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) return;
+          var p = projectBoost(d, state, nick, cc, amt);
+          var delta = (p.prev_rank != null && p.prev_rank > p.rank) ? (p.prev_rank - p.rank) : 0;
+          out.push({ amount: amt, rank: p.rank, prev_rank: p.prev_rank, is_new: p.is_new, delta: delta, is_vip: p.is_vip, country_rank: p.country_rank });
+        });
+        return { ok: true, estimates: out };
       });
     });
   }
@@ -1088,6 +1117,7 @@
       var text = cleanBody(body.text, 281);
       if (!text || text.length < 1) fail(400, 'invalid_message', 'message is empty');
       if (text.length > 280) fail(400, 'message_too_long', 'message is too long');
+      if (containsLink(text)) fail(400, 'link_not_allowed', 'external links are not allowed');
       var golden = body.golden === true;
 
       return loadLiveData().then(function (d) {
@@ -1199,6 +1229,7 @@
       var uid = s.user_id;
       var text = cleanBody(body.text, 281);
       if (text.length > 280) fail(400, 'invalid_message', 'post is too long');
+      if (containsLink(text)) fail(400, 'link_not_allowed', 'external links are not allowed');
       var image = typeof body.image === 'string' && body.image ? body.image : null;
       if (!text && !image) fail(400, 'invalid_message', 'write something or add a photo');
       var gender = body.gender === 'f' || body.gender === 'm' ? body.gender : '';
@@ -1391,6 +1422,7 @@
     if (method === 'GET' && pathname === '/api/chat') return handleChatGet(sp);
     if (method === 'GET' && pathname === '/api/feed') return handleFeedGet();
     if (method === 'POST' && pathname === '/api/boost/preview') return handlePreview(body);
+    if (method === 'POST' && pathname === '/api/boost/estimates') return handleEstimates(body);
     if (method === 'POST' && pathname === '/api/boost') return handleBoost(body);
     if (method === 'POST' && pathname === '/api/trial') return handleTrial(body);
     if (method === 'POST' && pathname === '/api/chat') return handleChatPost(body);

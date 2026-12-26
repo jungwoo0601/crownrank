@@ -52,13 +52,14 @@
   if (!SEED) return;
 
   // ---- constants (mirrors server.py + v2 additions) -----------------------
-  var MIN_AMOUNT = 1; // v2: micro cheer tiers ($1 / $5) lower the entry barrier
+  var MIN_AMOUNT = 5; // paid boosts start at $5 (Paddle fee 5% + $0.50/txn makes $1 bleed 55%)
   var MAX_AMOUNT = 100000;
   var VIP_SIZE = 10;
   var OPEN_THRESHOLD = 10; // a country room opens at 10 participants
   var TRIAL_AMOUNT = 1;    // free $1 cheer trial (once per new visitor, excluded from GMV)
   var GOLDEN_PRICE = 5;    // golden message highlight add-on (demo $5)
-  var FEE_RATE = 0.05;     // estimated payment processing fee for the admin KPI
+  var FEE_RATE = 0.05;     // Paddle variable fee 5%
+  var FEE_FIXED = 0.5;     // Paddle fixed fee $0.50 per transaction
   var ADMIN_PIN = '1234';  // DEMO operator PIN — production uses server-side auth (RLS)
   var NICKNAME_MIN = 2, NICKNAME_MAX = 20;
   var MOTTO_MAX = 60;
@@ -165,6 +166,9 @@
   );
   var PROFANITY_SUBSTR_RE = new RegExp(PROFANITY_SUBSTR.map(escapeRe).join('|'), 'g');
   var URL_RE = /(https?:\/\/|www\.)/gi;
+  // Any external link pattern is rejected in user inputs (nickname, motto, chat, feed).
+  var LINK_RE = /(https?:\/\/|www\.|\b[a-z0-9][a-z0-9-]{0,62}\.(?:com|net|org|io|me|ly|link|shop|store|xyz|gg|app|co|kr|jp|cn|uk|de|fr|info|biz|tv|to|cc)\b|t\.me\/|bit\.ly\/|tinyurl\.com\/|linktr\.ee\/)/i;
+  function containsLink(text) { return LINK_RE.test(String(text || '')); }
   var REPEAT_RE = /(.)\1{14,}/;
   var CONTROL_RE = /[\x00-\x1f\x7f]/g;
   var NICKNAME_RE = /^[\p{L}\p{N}\p{M}_\-. ]+$/u;
@@ -257,6 +261,7 @@
     var savedFeed = readJSON(KEYS.feed);
     if (!Array.isArray(savedFeed)) savedFeed = Array.isArray(st.feed) ? st.feed.slice() : [];
     if (!Array.isArray(st.banned)) st.banned = [];
+    if (!st.player_streaks || typeof st.player_streaks !== 'object' || Array.isArray(st.player_streaks)) st.player_streaks = {};
     if (!st.room_chat || typeof st.room_chat !== 'object') st.room_chat = {};
     if (!Number(st.visitors)) st.visitors = 1284;
     st.reports = savedReports;
@@ -315,6 +320,7 @@
 
   function validateNickname(value) {
     var text = cleanSingleLine(value, NICKNAME_MAX, 'nickname', NICKNAME_MIN);
+    if (containsLink(text)) fail(400, 'link_not_allowed', 'external links are not allowed');
     if (!NICKNAME_RE.test(text)) {
       fail(400, 'invalid_nickname', 'nickname may contain letters, numbers, spaces, ".", "_" and "-" only');
     }
@@ -323,7 +329,9 @@
   }
 
   function validateMotto(value) {
-    return filterProfanity(cleanSingleLine(value, MOTTO_MAX, 'motto', 0)).text;
+    var text = cleanSingleLine(value, MOTTO_MAX, 'motto', 0);
+    if (containsLink(text)) fail(400, 'link_not_allowed', 'external links are not allowed');
+    return filterProfanity(text).text;
   }
 
   // Legacy optional @handle field (kept only for API compatibility; never displayed on the site).
@@ -367,6 +375,7 @@
     var text = value.replace(CONTROL_RE, ' ').replace(/\s+/g, ' ').trim();
     if (!text) fail(400, 'invalid_message', 'message is empty');
     if (text.length > CHAT_MAX) fail(400, 'message_too_long', 'message exceeds ' + CHAT_MAX + ' characters');
+    if (containsLink(text)) fail(400, 'link_not_allowed', 'external links are not allowed');
     var urls = text.match(URL_RE) || [];
     if (urls.length > 2 || REPEAT_RE.test(text)) fail(400, 'spam_detected', 'message looks like spam');
     return filterProfanity(text).text;
@@ -684,6 +693,25 @@
   }
 
   // ---- views ---------------------------------------------------------------
+  // Consecutive seasons a player has joined (for the weekly streak / retention badge).
+  function bumpStreak(st, cid, season) {
+    if (!cid) return 0;
+    if (!st.player_streaks || typeof st.player_streaks !== 'object') st.player_streaks = {};
+    var rec = st.player_streaks[cid];
+    if (!rec) rec = { last_season: null, seasons: 0 };
+    if (Number(rec.last_season) === Number(season)) {
+      // another boost in the same week keeps the streak
+    } else if (Number(rec.last_season) === Number(season) - 1) {
+      rec.seasons = Number(rec.seasons || 0) + 1;
+      rec.last_season = Number(season);
+    } else {
+      rec.seasons = 1;
+      rec.last_season = Number(season);
+    }
+    st.player_streaks[cid] = rec;
+    return rec.seasons;
+  }
+
   function viewerOf(st, cid) {
     var ranked = sortIndividuals(st.individuals);
     var cutoff = vipCutoffFromRanked(ranked);
@@ -705,6 +733,7 @@
         if (cRows[k].owner_client_id === cid) { countryRank = k + 1; break; }
       }
     }
+    var streak = cid && st.player_streaks ? st.player_streaks[cid] : null;
     return {
       mode: mode,
       rank: ownRank,
@@ -716,6 +745,8 @@
       motto: own ? (own.motto || '') : '',
       handle: own ? (own.handle || '') : '',
       trial: !!(own && Number(own.trial_amount) > 0),
+      streak_seasons: streak ? Number(streak.seasons) || 0 : 0,
+      streak_last_season: streak ? (streak.last_season == null ? null : Number(streak.last_season)) : null,
       cutoff: cutoff,
       entry_amount: entryAmountFromCutoff(cutoff),
       blocked: cid ? (st.blocks[cid] || []).slice() : []
@@ -948,6 +979,7 @@
       motto: '', handle: '', owner_client_id: cid, created_at: iso(now), updated_at: iso(now), seed: false
     };
     st.individuals.push(own);
+    bumpStreak(st, cid, Number(st.season));
     saveState(); // USER ACTION (free trial)
 
     var ranked = sortIndividuals(st.individuals);
@@ -1004,6 +1036,34 @@
     proj.nickname = nick;
     proj.country = cc;
     return { ok: true, projection: proj };
+  }
+
+  // Rank-jump estimates for every preset tier in one call (Boost sheet chips).
+  function boostEstimates(cidRaw, nickname, country, amounts) {
+    var cid = validateClientId(cidRaw);
+    if (!cid) fail(400, 'invalid_client_id', 'client_id is required');
+    var cc = validateCountry(country);
+    var now = new Date();
+    ensureCurrent(now);
+    var st = store.state;
+    var nick = (typeof nickname === 'string' ? nickname : '').trim();
+    if (!nick || nick.length < 2 || !NICKNAME_RE.test(nick) || containsLink(nick)) {
+      var own0 = null;
+      for (var i0 = 0; i0 < st.individuals.length; i0++) {
+        if (st.individuals[i0].owner_client_id === cid) { own0 = st.individuals[i0]; break; }
+      }
+      nick = own0 ? own0.nickname : 'Patron';
+    }
+    var list = Array.isArray(amounts) ? amounts : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var amt = Number(list[i]);
+      if (!isFinite(amt) || Math.floor(amt) !== amt || amt < MIN_AMOUNT || amt > MAX_AMOUNT) continue;
+      var p = project(st, cid, nick, cc, amt);
+      var delta = (p.prev_rank != null && p.prev_rank > p.rank) ? (p.prev_rank - p.rank) : 0;
+      out.push({ amount: amt, rank: p.rank, prev_rank: p.prev_rank, is_new: p.is_new, delta: delta, is_vip: p.is_vip, country_rank: p.country_rank });
+    }
+    return { ok: true, estimates: out };
   }
 
   function boost(cidRaw, nickname, country, amount, motto, handle) {
@@ -1105,6 +1165,7 @@
     ranked.forEach(function (x) { totalPool += Number(x.amount); });
 
     // USER ACTION → persist the mutated season state.
+    bumpStreak(st, cid, Number(st.season));
     saveState();
 
     var cardId = 'CRNK-S' + pad2(st.season) + 'W' + pad2(st.week) + '-' + recordId;
@@ -1431,6 +1492,7 @@
       if (typeof textRaw !== 'string') fail(400, 'invalid_post', 'text must be a string');
       text = textRaw.replace(CONTROL_RE, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
       if (text.length > FEED_TEXT_MAX) fail(400, 'invalid_post', 'text exceeds ' + FEED_TEXT_MAX + ' characters');
+      if (containsLink(text)) fail(400, 'link_not_allowed', 'external links are not allowed');
       text = filterProfanity(text).text;
     }
     var gender = genderRaw == null ? '' : String(genderRaw).toLowerCase();
@@ -1557,7 +1619,9 @@
     var gc = goldenCount(st);
     var addon = gc * GOLDEN_PRICE;
     var gmv = boostTotal + addon;
-    var fee = pyRound(gmv * FEE_RATE);
+    // Paddle charges 5% + $0.50 per transaction (each paid boost + each golden message).
+    var txns = patrons + gc;
+    var fee = pyRound(gmv * FEE_RATE + txns * FEE_FIXED);
     var net = gmv - fee;
     var visitors = Math.max(patrons + trialPatrons, Number(st.visitors) || 0);
     var board = countryBoard(st.individuals);
@@ -1588,6 +1652,8 @@
       trial_patrons: trialPatrons,
       trial_total: trialTotal,
       fee_rate: FEE_RATE,
+      fee_fixed: FEE_FIXED,
+      fee_txns: txns,
       fee: fee,
       net: net,
       patrons: patrons,
@@ -1703,6 +1769,9 @@
     },
     'POST /api/boost/preview': function (q, b) {
       return [200, previewBoost(b.client_id == null ? '' : b.client_id, b.nickname == null ? null : b.nickname, b.country, b.amount)];
+    },
+    'POST /api/boost/estimates': function (q, b) {
+      return [200, boostEstimates(b.client_id == null ? '' : b.client_id, b.nickname == null ? null : b.nickname, b.country, b.amounts)];
     },
     'POST /api/chat': function (q, b) {
       return [200, postChat(b.client_id || '', b.room == null ? null : b.room, b.text == null ? '' : b.text, b.golden === true)];

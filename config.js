@@ -22,10 +22,10 @@ window.CROWNRANK_CONFIG = {
   paddleClientToken: '',       // Paddle client-side token (test_... 또는 live_...)
   paddleEnv: 'sandbox',        // 'sandbox' | 'production'
   realtime: false,             // (선택) true 면 Supabase Realtime 구독 시도 — 실패해도 5초 폴링이 계속 동작
-  paddlePriceMap: {            // Paddle 카탈로그 price id (pri_...)
-    '1': '',
+  paddlePriceMap: {            // Paddle 카탈로그 price id (pri_...) · $1 가격은 미사용(무료 체험만 $1)
     '5': '',
     '10': '',
+    '25': '',                  // Paddle에 $25 price 생성 후 입력
     '50': '',
     '100': '',
     '500': '',

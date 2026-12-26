@@ -89,6 +89,9 @@
           </div>
           <!-- Nation clash: #1 vs #2 live VS bar (country ranking only) -->
           <div class="vs" id="vsBar" hidden></div>
+          <p class="race-line" id="raceLine" hidden></p>
+          <!-- 3-second first-screen clarity: weekly reset · country battle · optional one-time game boost -->
+          <p class="hero-summary" id="heroSummary" data-i18n="rank.heroSummary"></p>
           <!-- First-visit free $1 cheer trial -->
           <div class="trial-bar" id="trialBar" hidden>
             <button class="trial-btn" id="trialBtn" type="button">
@@ -257,6 +260,11 @@
             <p class="fine" data-i18n="pass.profileResetNote"></p>
           </div>
 
+          <div class="card season-card" id="seasonCard">
+            <div class="card-title caps" data-i18n="pass.seasonCardTitle"></div>
+            <div class="season-body" id="seasonCardBody"></div>
+          </div>
+
           <div class="card">
             <div class="card-title caps" data-i18n="pass.rulesTitle"></div>
             <ol class="rules">
@@ -401,18 +409,46 @@
       <div class="field">
         <span class="field-label caps" data-i18n="boost.amount"></span>
         <div class="tiers" id="tiers">
-          <button class="tier tier-micro" type="button" data-amount="1" data-i18n="boost.tierMicro1"></button>
-          <button class="tier tier-micro" type="button" data-amount="5" data-i18n="boost.tierMicro2"></button>
-          <button class="tier" type="button" data-amount="10" data-i18n="boost.tier1"></button>
-          <button class="tier" type="button" data-amount="50" data-i18n="boost.tier2"></button>
-          <button class="tier" type="button" data-amount="100" data-i18n="boost.tier3"></button>
-          <button class="tier" type="button" data-amount="500" data-i18n="boost.tier4"></button>
-          <button class="tier" type="button" data-amount="1000" data-i18n="boost.tier5"></button>
-          <button class="tier" type="button" data-amount="5000" data-i18n="boost.tier6"></button>
+          <button class="tier tier-micro" type="button" data-amount="5">
+            <span class="tier-amt num" data-i18n="boost.tierMicro1"></span>
+            <span class="tier-tag" data-i18n="boost.tagStarter"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier tier-micro tier-featured" type="button" data-amount="10">
+            <span class="tier-amt num" data-i18n="boost.tierMicro2"></span>
+            <span class="tier-tag tier-tag-pop" data-i18n="boost.tagPopular"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier tier-featured tier-best" type="button" data-amount="25">
+            <span class="tier-amt num" data-i18n="boost.tier1"></span>
+            <span class="tier-tag tier-tag-best" data-i18n="boost.tagBest"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier" type="button" data-amount="50">
+            <span class="tier-amt num" data-i18n="boost.tier2"></span>
+            <span class="tier-tag" data-i18n="boost.tagContender"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier" type="button" data-amount="100">
+            <span class="tier-amt num" data-i18n="boost.tier3"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier" type="button" data-amount="500">
+            <span class="tier-amt num" data-i18n="boost.tier4"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier" type="button" data-amount="1000">
+            <span class="tier-amt num" data-i18n="boost.tier5"></span>
+            <span class="tier-jump num"></span>
+          </button>
+          <button class="tier" type="button" data-amount="5000">
+            <span class="tier-amt num" data-i18n="boost.tier6"></span>
+            <span class="tier-jump num"></span>
+          </button>
         </div>
         <div class="custom-row">
           <span class="custom-label" data-i18n="boost.customLabel"></span>
-          <input id="bCustom" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="1 – 100,000" data-i18n-ph="boost.customPh">
+          <input id="bCustom" type="number" inputmode="numeric" min="5" max="100000" step="1" placeholder="5 – 100,000" data-i18n-ph="boost.customPh">
         </div>
       </div>
 
@@ -430,6 +466,11 @@
             <span class="pv-sub num" id="pvCountrySub"></span>
           </div>
         </div>
+        <p class="pv-jump num" id="pvJump"></p>
+        <div class="pv-extras">
+          <span class="pv-badge" id="pvBadge" hidden></span>
+          <span class="pv-streak" id="pvStreak"></span>
+        </div>
         <p class="pv-note pv-note-gold" id="pvVip"></p>
         <p class="pv-note" id="pvOvertake"></p>
         <p class="pv-note" id="pvRoom"></p>
@@ -437,6 +478,11 @@
 
       <p class="form-error" id="boostError" hidden></p>
       <button class="btn-gold btn-block" id="boostPay" type="submit"><span id="boostPayLabel">—</span></button>
+      <ul class="trust-strip">
+        <li><span class="ts-ico" aria-hidden="true">✓</span><span data-i18n="boost.trustOneTime"></span></li>
+        <li><span class="ts-ico" aria-hidden="true">🔒</span><span data-i18n="boost.trustSecure"></span></li>
+        <li><span class="ts-ico" aria-hidden="true">✓</span><a href="./legal.html#terms" target="_blank" rel="noopener" data-i18n="boost.trustTerms"></a><span aria-hidden="true"> · </span><a href="./legal.html#refund" target="_blank" rel="noopener" data-i18n="boost.trustRefund"></a></li>
+      </ul>
       <p class="fine" data-i18n="boost.demoNote"></p>
       <p class="fine" data-i18n="boost.payNote"></p>
     </form>
@@ -456,7 +502,7 @@
       <p class="fine" data-i18n="receipt.hallHint"></p>
     </div>
     <div class="receipt-actions">
-      <button class="btn-gold btn-block" id="rcCopy" type="button" data-i18n="receipt.shareBtn"></button>
+      <button class="btn-gold btn-block" id="rcCopy" type="button" data-i18n="share.btn"></button>
       <div class="receipt-row">
         <button class="btn-ghost" id="rcPng" type="button" data-i18n="receipt.pngBtn"></button>
         <button class="btn-ghost" id="rcClose" type="button" data-i18n="receipt.closeBtn"></button>
